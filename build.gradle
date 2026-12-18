@@ -1,0 +1,4 @@
+// 根构建文件：声明 Android Gradle 插件版本
+plugins {
+    id 'com.android.application' version '8.3.2' apply false
+}
