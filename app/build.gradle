@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    // 用尽可能低的门槛，确保老手机也能装
+    namespace 'com.demo.ticketmonitor'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.demo.ticketmonitor"
+        minSdk 26          // Android 8.0，通知渠道原生支持
+        targetSdk 34
+        versionCode 1
+        versionName "1.0-demo"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Demo 用 debug 签名即可，不配置签名密钥
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+// 纯原生实现，不依赖任何第三方库，编译快、不易出错
+dependencies {
+}
