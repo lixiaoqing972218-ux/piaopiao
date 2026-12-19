@@ -166,21 +166,29 @@ public class TicketChecker {
         }
 
         // 轮转选中一个任务，车次/席别都贴合该任务
-        JSONObject task = enabled.getJSONObject((round - 1) % enabled.length());
-        String from = task.optString("from_name", "深圳北");
-        String to = task.optString("to_name", "广州南");
-        String date = task.optString("train_date", "");
-        String start = task.optString("start_time", "");
-        String seat = pickSeat(task.optJSONObject("seats"));
+        // getJSONObject 会抛受检异常 JSONException，必须捕获，否则编译不过
+        String from = "深圳北", to = "广州南", date = "", start = "", taskId = "";
+        String seat = "二等座";
+        try {
+            JSONObject task = enabled.getJSONObject((round - 1) % enabled.length());
+            from = task.optString("from_name", "深圳北");
+            to = task.optString("to_name", "广州南");
+            date = task.optString("train_date", "");
+            start = task.optString("start_time", "");
+            taskId = task.optString("id", "");
+            seat = pickSeat(task.optJSONObject("seats"));
+        } catch (Exception ignored) {
+        }
 
         // 用任务字段生成相对稳定的车次号，避免每次都变
-        int seed = (from + to + task.optString("id", "")).hashCode() & 0x7fffffff;
+        int seed = (from + to + taskId).hashCode() & 0x7fffffff;
 
         String[] prefixes = {"G", "D", "C", "K"};
         String code = prefixes[seed % prefixes.length] + String.valueOf(100 + (seed % 8900));
         String depTime = start.length() >= 5 ? start : "07:00";
 
         boolean hasTicket = (seed + round) % 3 == 0;
+
         boolean shouldAlert = hasTicket && demoAlert;
         String summary;
         if (hasTicket) {
