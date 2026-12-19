@@ -300,7 +300,9 @@ public class JsBridge {
             // Android 14+：直达"全屏通知"专用开关（普通通知设置页里往往找不到这个开关）
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 try {
-                    Intent i = new Intent(Settings.ACTION_MANAGE_FULL_SCREEN_INTENT);
+                    // Settings.ACTION_MANAGE_FULL_SCREEN_INTENT 不是公开常量（compileSdk 34 无此符号），
+                    // 直接用官方 action 字符串，避免 cannot find symbol 编译错误。
+                    Intent i = new Intent("android.settings.MANAGE_FULL_SCREEN_INTENT_SETTINGS");
                     i.setData(Uri.parse("package:" + activity.getPackageName()));
                     activity.startActivity(i);
                     return;
