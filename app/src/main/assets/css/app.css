@@ -122,6 +122,13 @@ button{cursor:pointer;background:none}
 .quota{font-size:.44rem;color:var(--primary);font-weight:700}
 .notif-state{padding:.16rem .2rem;border-radius:.1rem;background:#f0f7ff;color:#1a5fb4;font-size:.26rem;margin-bottom:.16rem}
 .notif-state.off{background:#fff0f0;color:var(--danger)}
+.perm-item{display:flex;align-items:flex-start;gap:.16rem;padding:.18rem 0;border-bottom:2rpx solid #f2f2f2}
+.perm-item:last-child{border-bottom:none}
+.perm-ico{flex:0 0 .4rem;height:.4rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.26rem;color:#fff;font-weight:700;margin-top:.04rem}
+.perm-ico.ok{background:#2e9e5b}
+.perm-ico.no{background:#e6a100}
+.perm-label{font-size:.28rem;font-weight:600;margin-bottom:.06rem}
+.perm-done{font-size:.2rem;color:#2e9e5b;font-weight:400;margin-left:.08rem}
 .kv-row{display:flex;justify-content:space-between;padding:.14rem 0;border-bottom:2rpx solid #f2f2f2;font-size:.26rem}
 
 /* ---------- 我的页 mine ---------- */

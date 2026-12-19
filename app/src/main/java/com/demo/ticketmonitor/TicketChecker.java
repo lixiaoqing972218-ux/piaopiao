@@ -141,13 +141,18 @@ public class TicketChecker {
         String train = trains[random.nextInt(trains.length)];
         String route = routes[random.nextInt(routes.length)];
         boolean hasTicket = random.nextInt(4) == 0;
+        // 演示弹窗开关：关闭时即使随机命中"有票"也不弹窗，避免频繁打扰。
+        boolean demoAlert = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean("demo_alert", false);
+        boolean shouldAlert = hasTicket && demoAlert;
         String summary;
         if (hasTicket) {
-            summary = "[演示 " + now() + "] " + train + " " + route + " 发现二等座 3 张 ✅";
+            summary = "[演示 " + now() + "] " + train + " " + route + " 发现二等座 3 张 ✅"
+                    + (demoAlert ? "" : "（模拟弹窗已关闭，仅记录）");
         } else {
             summary = "[演示 " + now() + "] 第" + round + "次查询：" + train + " " + route + " 无票";
         }
-        return new Result(hasTicket, summary);
+        return new Result(shouldAlert, summary);
     }
 
     /** 出发时间是否落在设定时段内，支持跨午夜（如 21:00-03:00） */

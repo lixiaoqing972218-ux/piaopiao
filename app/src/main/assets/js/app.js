@@ -97,6 +97,76 @@
     demoStore = list;
     try { localStorage.setItem(LS_KEY, JSON.stringify(list)); } catch (e) {}
   }
+  function findTaskLocal(id) {
+    var list = loadLocalTasks();
+    for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
+    return null;
+  }
+
+  // ---------- 演示查询结果存储 ----------
+  // 新建任务 id 是时间戳，与 data.js 里固定的 '1'/'2'/'3' 不匹配，
+  // 过去 /latest 永远查不到 → 看板"暂无数据 / 一直无票"。这里按任务动态生成并持久化。
+  var LATEST_KEY = 'ticket_monitor_latest_v1';
+  var demoLatestStore = null;
+  function loadLatestStore() {
+    if (demoLatestStore !== null) return demoLatestStore;
+    try {
+      var s = localStorage.getItem(LATEST_KEY);
+      if (s) { demoLatestStore = JSON.parse(s) || {}; return demoLatestStore; }
+    } catch (e) {}
+    demoLatestStore = {};
+    return demoLatestStore;
+  }
+  function saveLatestStore(o) {
+    demoLatestStore = o;
+    try { localStorage.setItem(LATEST_KEY, JSON.stringify(o)); } catch (e) {}
+  }
+  // 依据任务动态造一份"真实结构"的车次结果：有票/无票/暂停混合，席别按用户选择
+  function genDemoLatest(task, seed) {
+    seed = Math.abs(parseInt(seed, 10) || 1);
+    var codes = ['G101', 'G103', 'G105', 'D301', 'G107', 'G109', 'K105'];
+    var from = task.from_name || '深圳北';
+    var to = task.to_name || '广州南';
+    var sel = task.seats || { '二等座': true, '无座': true };
+    var names = M.SEAT_LABELS.filter(function (k) { return sel[k]; });
+    if (!names.length) names = ['二等座', '无座'];
+    var n = 4 + (seed % 3);
+    var trains = [], avail = 0;
+    for (var i = 0; i < n; i++) {
+      var code = codes[(i + seed) % codes.length];
+      var hh = 7 + ((i + seed) % 6);
+      var mm = ['02', '18', '35', '48', '56'][i % 5];
+      var seatMap = {}, anyAvail = false;
+      names.forEach(function (nm, j) {
+        var r = (seed + i * 3 + j * 7) % 5;
+        var v = r === 0 ? '候补' : r === 1 ? '无' : r === 2 ? '*' : r === 3 ? String(1 + ((i + j) % 9)) : '有';
+        seatMap[nm] = v;
+        if (r >= 3) anyAvail = true;
+      });
+      var paused = ((i + seed) % 9 === 0);
+      if (paused) anyAvail = false;
+      if (anyAvail) avail++;
+      trains.push({
+        train_code: code,
+        start_time: ('0' + hh).slice(-2) + ':' + mm,
+        arrive_time: ('0' + (hh + 4)).slice(-2) + ':' + mm,
+        duration: '4小时05分',
+        from_station: from, to_station: to,
+        has_ticket: anyAvail, paused: paused, seat_map: seatMap
+      });
+    }
+    var d = new Date();
+    var ts = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    return {
+      label: from + ' → ' + to + ' · ' + (task.train_date || ''),
+      error: null,
+      raw_count: trains.length, available_count: avail,
+      no_count: trains.length - avail,
+      paused_count: trains.filter(function (t) { return t.paused; }).length,
+      trains: trains,
+      logs: [{ queried_at: ts, raw_count: trains.length, available_count: avail }]
+    };
+  }
 
   // ---------- MOCK 数据接口（有状态）----------
   function mockApi(method, path, body) {
@@ -104,10 +174,27 @@
     if (path === '/tasks' && method === 'GET') return { tasks: loadLocalTasks().map(function (t) { return JSON.parse(JSON.stringify(t)); }) };
     if (path.indexOf('/tasks/') === 0 && path.indexOf('/latest') > 0) {
       var id = path.split('/')[2];
-      var r = JSON.parse(JSON.stringify(M.latest[id] || { label: '', error: null, trains: [], logs: [], raw_count: 0, available_count: 0 }));
+      var store = loadLatestStore();
+      var r = store[id];
+      if (!r) {
+        var task = findTaskLocal(id);
+        if (task) r = genDemoLatest(task, String(id).replace(/\D/g, '') || 1);
+        else r = JSON.parse(JSON.stringify(M.latest[id] || { label: '', error: null, trains: [], logs: [], raw_count: 0, available_count: 0 }));
+      }
+      r = JSON.parse(JSON.stringify(r));
       return { result: r, logs: r.logs || [] };
     }
-    if (path.indexOf('/tasks/') === 0 && path.indexOf('/query-once') > 0) return { ok: true };
+    if (path.indexOf('/tasks/') === 0 && path.indexOf('/query-once') > 0) {
+      // 立即查询：按任务重新生成一份结果（换 seed 制造"查了一次"的变化），落入结果存储
+      var qid = path.split('/')[2];
+      var qtask = findTaskLocal(qid);
+      if (qtask) {
+        var st = loadLatestStore();
+        st[qid] = genDemoLatest(qtask, Date.now() % 100000);
+        saveLatestStore(st);
+      }
+      return { ok: true };
+    }
     if (method === 'POST' && path === '/tasks') {
       var list = loadLocalTasks();
       var newId = Date.now() % 1000000;
@@ -419,7 +506,24 @@
   // ============================================================
   function renderSettings() {
     var monitoring = !!native('isMonitoring', [], false);
-    var canFullscreen = native('canUseFullScreenIntent', [], true) !== false;
+    // 逐项权限状态：从原生读取真实检测结果；浏览器预览时给合理默认
+    var perm = { notification: true, fullscreen: true, battery: true };
+    try {
+      var raw = native('getPermissionStatus', [], '');
+      if (raw) { var p = JSON.parse(raw); if (p) perm = p; }
+    } catch (e) {}
+    var demoAlert = native('getDemoAlert', [], false) === true;
+
+    function itemRow(ok, label, desc, act, btn) {
+      return '<div class="perm-item">'
+        + '<div class="perm-ico ' + (ok ? 'ok' : 'no') + '">' + (ok ? '✓' : '!') + '</div>'
+        + '<div class="grow"><div class="perm-label">' + label + (ok ? ' <span class="perm-done">已完成</span>' : '') + '</div>'
+        + '<div class="muted desc">' + desc + '</div></div>'
+        + (ok ? '' : '<button class="mini" data-act="' + act + '">' + btn + '</button>')
+        + '</div>';
+    }
+
+    var pending = (!perm.notification ? 1 : 0) + (!perm.fullscreen ? 1 : 0) + (!perm.battery ? 1 : 0);
     var html = '<div class="card">'
       + '<div class="section-title">本地通知（推荐）</div>'
       + '<div class="muted desc">本 App 直接通过系统通知栏提醒，无需微信订阅、无需服务器。发现有票时会像来电一样全屏弹窗，锁屏也能醒目提醒。</div>'
@@ -427,19 +531,25 @@
       + '<div class="muted hint">在「监控」页开启任意任务的开关，即会自动拉起后台服务。</div>'
       + '</div>'
       + '<div class="card">'
-      + '<div class="section-title">锁屏弹窗提醒</div>'
-      + '<div class="notif-state ' + (canFullscreen ? '' : 'off') + '">' + (canFullscreen ? '● 锁屏弹窗已就绪' : '○ 全屏通知权限未开启（锁屏不会弹窗）') + '</div>'
-      + '<div class="muted desc">锁屏弹窗需要系统授予「全屏通知」权限。Android 14 及以上默认只允许通话/闹钟类应用，请点下方按钮手动开启；未开启时锁屏后只会静默进通知栏，不会弹窗。</div>'
-      + '<button class="btn-ghost" data-act="notifsettings" style="margin-top:.1rem">' + (canFullscreen ? '检查 / 管理锁屏弹窗权限' : '去开启锁屏弹窗权限') + '</button>'
-      + '</div>'
+      + '<div class="section-title">锁屏弹窗设置清单</div>';
+    if (pending === 0) {
+      html += '<div class="notif-state">✓ 全部设置完成，锁屏弹窗已就绪</div>'
+        + '<div class="muted hint">以下项目都已完成，无需再操作。</div>';
+    } else {
+      html += '<div class="muted hint">还有 ' + pending + ' 项未完成，逐项点开设置即可：</div>'
+        + itemRow(perm.notification, '① 通知权限', '允许发送通知，否则任何提醒都收不到。', 'notifsettings', '去开启')
+        + itemRow(perm.fullscreen, '② 全屏通知权限', 'Android 14+ 需手动允许，锁屏才能像来电一样弹窗。', 'notifsettings', '去开启')
+        + itemRow(perm.battery, '③ 电池优化白名单', '加入白名单，避免锁屏久了后台被冻结。', 'perm', '去设置');
+    }
+    html += '</div>'
       + '<div class="card">'
-      + '<div class="section-title">后台保活</div>'
-      + '<div class="muted desc">为保证锁屏后仍能定时查票，请允许：① 通知权限 ② 电池优化白名单 ③ 自启动（不同品牌手机设置位置略有差异）。</div>'
-      + '<button class="btn-ghost" data-act="perm" style="margin-top:.1rem">打开权限 / 白名单设置</button>'
+      + '<div class="section-title">模拟弹窗（演示用）</div>'
+      + '<div class="muted desc">演示模式下，开启后随机"查到有票"会自动全屏弹窗；关闭后只记录不弹窗。连接真实服务器时不受此开关影响。</div>'
+      + '<div class="row between field"><label class="label">允许模拟弹窗</label><span class="switch" data-act="toggle-demo-alert"><input type="checkbox" id="f-demo-alert" ' + (demoAlert ? 'checked' : '') + ' /><span class="track"></span></span></div>'
       + '</div>'
       + '<div class="card">'
       + '<div class="section-title">测试通知</div>'
-      + '<div class="muted desc">点按钮后请立即锁屏，7 秒后会全屏弹出提醒（全屏弹窗只在锁屏时触发，亮屏时仅显示通知栏消息）。</div>'
+      + '<div class="muted desc">点按钮后请立即锁屏，5 秒后会尝试全屏弹出提醒（全屏弹窗只在锁屏时触发，亮屏时仅显示通知栏消息）。</div>'
       + '<button class="btn-ghost" data-act="testnotif" style="margin-top:.1rem">发送测试通知（点后锁屏）</button>'
       + '</div>'
       + '<div class="card">'
@@ -561,7 +671,13 @@
         });
       }
       else if (act === 'save') { saveForm(); }
-      else if (act === 'testnotif') { native('sendTestNotification', [], null); toast('请立即锁屏，7 秒后全屏弹出'); }
+      else if (act === 'testnotif') { native('sendTestNotification', [], null); toast('请立即锁屏，5 秒后全屏弹出'); }
+      else if (act === 'toggle-demo-alert') {
+        var cb = $('f-demo-alert');
+        var on = cb ? !!cb.checked : false;
+        native('setDemoAlert', [on], null);
+        toast(on ? '已开启模拟弹窗' : '已关闭模拟弹窗');
+      }
       else if (act === 'diag') {
         var d = native('getDiagnostics', [], '诊断不可用（非 App 环境）');
         var box = $('diag-result');
@@ -608,7 +724,13 @@
           if (t) t.enabled = on;
           renderIndex();
           toast(on ? '监控已开启' : '监控已暂停');
-          if (on) native('startMonitor', [], null);
+          if (on) {
+            native('startMonitor', [], null);
+          } else {
+            // 所有任务都关闭时停掉后台服务，杜绝演示模式仍每 30 秒弹窗
+            var anyOn = state.tasks.some(function (x) { return x.enabled; });
+            if (!anyOn) native('stopMonitor', [], null);
+          }
         });
       }
     });

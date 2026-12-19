@@ -34,6 +34,7 @@ public class JsBridge {
     private static final String PREFS = "apk_config";
     private static final String KEY_SERVER = "server_url";
     private static final String KEY_TOKEN = "token";
+    private static final String KEY_DEMO_ALERT = "demo_alert";
 
     private final Activity activity;
     private final WebView webView;
@@ -191,22 +192,60 @@ public class JsBridge {
     public void sendTestNotification() {
         activity.runOnUiThread(() -> {
             requestNotificationPermissionIfNeeded();
-            // 先检测全屏通知权限：Android 14+ 未授权时锁屏一定不弹窗。与其让用户
-            // 锁屏后干等 5 秒啥也没看到（误以为 bug），不如直接提示并跳到授权开关。
-            if (!canUseFullScreenIntent()) {
-                android.widget.Toast.makeText(activity,
-                        "请先开启「全屏通知」权限，否则锁屏不会弹窗",
-                        android.widget.Toast.LENGTH_LONG).show();
-                openNotificationSettings();
-                return;
-            }
+            // 不再因权限检测返回 false 而拦截：部分国产 ROM 上 canUseFullScreenIntent()
+            // 检测不准（明明已授权却返回 false），导致点了测试通知却什么都不发生、
+            // 看起来像"卡在自检过不去"。现在照常发送，检测结果只作为提示，不阻断。
+            boolean fsi = canUseFullScreenIntent();
             // 延迟 5 秒发送，给用户时间锁屏：FullScreenIntent 只在屏幕锁定/熄灭时
             // 才会全屏弹出；亮屏时只会显示普通横幅，用户会误以为弹窗没生效。
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
                 NotificationHelper.sendAlert(activity, "🎫 发现余票（测试）",
-                        "这是一条测试提醒，真实有票时会这样全屏弹出！");
+                        fsi ? "这是一条测试提醒，真实有票时会这样全屏弹出！"
+                            : "测试提醒已发出；若锁屏未弹窗，请到系统设置开启「全屏通知」权限");
             }, 5000);
         });
+    }
+
+    // ---------------- 演示弹窗开关 ----------------
+
+    /** 演示模式下是否允许后台"模拟有票"弹窗。默认关闭，避免频繁打扰。 */
+    @JavascriptInterface
+    public boolean getDemoAlert() {
+        return sp().getBoolean(KEY_DEMO_ALERT, false);
+    }
+
+    @JavascriptInterface
+    public void setDemoAlert(boolean on) {
+        sp().edit().putBoolean(KEY_DEMO_ALERT, on).apply();
+    }
+
+    /**
+     * 逐项权限状态：通知权限 / 全屏通知权限 / 电池白名单。
+     * 返回 JSON，前端据此"按项提示，设置好之后不再提示"。
+     */
+    @JavascriptInterface
+    public String getPermissionStatus() {
+        JSONObject o = new JSONObject();
+        try {
+            boolean notif;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notif = activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+            } else {
+                notif = true;
+            }
+            o.put("notification", notif);
+            o.put("fullscreen", canUseFullScreenIntent());
+            boolean battery = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+                battery = pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
+            }
+            o.put("battery", battery);
+        } catch (Exception e) {
+            try { o.put("error", e.getMessage()); } catch (Exception ignored) {}
+        }
+        return o.toString();
     }
 
     /** 检测是否具备全屏通知权限（Android 14+ 只有通话/闹钟类应用默认有，其余需用户授权） */
