@@ -21,15 +21,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 3. 安装 Gradle 8.6（兼容 AGP 8.3.2）并缓存依赖
+      # 3. 安装 Gradle 8.6（兼容 AGP 8.3.2）
+      #    禁用 Gradle 缓存：GitHub 缓存服务曾返回 400 / services unavailable，
+      #    导致缓存恢复失败进而拖垮构建。禁用后直接从网络拉依赖，更稳。
       - name: 安装 Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.6'
+          cache-disabled: true
 
       # 4. 编译 Debug APK
       - name: 编译 APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace --no-daemon
 
       # 5. 上传 APK 作为可下载产物（保留 90 天）
       - name: 上传 APK
