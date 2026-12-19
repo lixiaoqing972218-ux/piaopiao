@@ -109,8 +109,11 @@ button{cursor:pointer;background:none}
 .seats-grid{display:flex;flex-wrap:wrap;gap:.12rem}
 .seat-opt{font-size:.24rem;padding:.1rem .2rem;border-radius:.08rem;background:#f0f1f3;color:#888;border:2rpx solid transparent}
 .seat-opt.checked{background:#e8f2fe;color:var(--primary);border-color:var(--primary)}
-.suggest{margin-top:.08rem;border:1rpx solid #eee;border-radius:.1rem;overflow:hidden}
-.suggest-item{padding:.14rem .2rem;border-bottom:1rpx solid #f2f2f2;font-size:.26rem}
+.suggest{margin-top:.08rem;border:1rpx solid #eee;border-radius:.1rem;overflow:hidden;background:#fff;max-height:4.4rem;overflow-y:auto}
+.suggest-item{padding:.14rem .2rem;border-bottom:1rpx solid #f2f2f2;font-size:.26rem;display:flex;align-items:center;justify-content:space-between;gap:.2rem}
+.suggest-item:last-child{border-bottom:none}
+.suggest-item:active{background:#e8f2fe}
+.suggest-item .muted{font-size:.22rem;color:#9aa0aa}
 .picker{background:#f7f8fa;border-radius:.1rem;padding:.18rem .2rem;font-size:.28rem}
 .time-row{display:flex;align-items:center;gap:.1rem}
 

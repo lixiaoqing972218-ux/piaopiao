@@ -100,7 +100,8 @@
 
   // ---------- MOCK 数据接口（有状态）----------
   function mockApi(method, path, body) {
-    if (path === '/tasks' && method === 'GET') return { tasks: loadLocalTasks() };
+    // 返回副本，切断 state.tasks 与 demoStore 的引用别名（否则 POST 的 unshift 会重复反映到界面）
+    if (path === '/tasks' && method === 'GET') return { tasks: loadLocalTasks().map(function (t) { return JSON.parse(JSON.stringify(t)); }) };
     if (path.indexOf('/tasks/') === 0 && path.indexOf('/latest') > 0) {
       var id = path.split('/')[2];
       var r = JSON.parse(JSON.stringify(M.latest[id] || { label: '', error: null, trains: [], logs: [], raw_count: 0, available_count: 0 }));
@@ -146,19 +147,24 @@
   // ============================================================
   //  路由
   // ============================================================
+  var TAB_PAGES = ['index', 'settings', 'mine'];
+  function isTab(p) { return TAB_PAGES.indexOf(p) >= 0; }
   function navigate(page, opts) {
     opts = opts || {};
-    if (state.page !== page && state.stack.indexOf(state.page) < 0 && isSubPage(state.page)) {
+    var inTab = isTab(page);
+    // 进入 tab 页：清空返回栈；返回按钮只在非 tab 页显示（tab 页永不显示，杜绝死循环）
+    if (inTab) state.stack = [];
+    // 只有「从子页进入另一个子页」才压栈；进入 tab 页不压栈
+    else if (!opts.noPush && isSubPage(state.page) && state.stack.indexOf(state.page) < 0) {
       state.stack.push(state.page);
     }
     state.page = page;
     document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
     $('page-' + page).classList.add('active');
 
-    var inTab = ['index', 'settings', 'mine'].indexOf(page) >= 0;
     $('tabbar').style.display = inTab ? 'flex' : 'none';
     if (inTab) state.tab = page;
-    $('nav-back').classList.toggle('show', !inTab || state.stack.length > 0);
+    $('nav-back').classList.toggle('show', !inTab);
     updateTabHighlight();
     window.scrollTo(0, 0);
 
@@ -167,16 +173,16 @@
   }
   function isSubPage(p) { return ['detail', 'edit', 'login'].indexOf(p) >= 0; }
   function switchTab(tab) {
-    state.stack = [];
     navigate(tab);
     render(tab);
   }
   function back() {
     if (state.stack.length) {
       var prev = state.stack.pop();
-      navigate(prev); render(prev);
-    } else if (state.page !== 'index' && ['index', 'settings', 'mine'].indexOf(state.page) < 0) {
-      navigate('index'); render('index');
+      navigate(prev, { noPush: true }); render(prev);
+    } else if (!isTab(state.page)) {
+      // 当前是子页但栈空 → 回监控页（tab），按钮随 navigate 自动隐藏
+      navigate('index', { noPush: true }); render('index');
     } else {
       native('backOrExit', [], null);
     }
@@ -331,8 +337,8 @@
       return '<span class="seat-opt ' + (on ? 'checked' : '') + '" data-seat="' + esc(name) + '">' + esc(name) + '</span>';
     }).join('');
     var html = '<div class="card">'
-      + '<div class="field"><label class="label">出发站</label><input class="input" id="f-from" value="' + esc(f.from_name) + '" placeholder="输入站名，如 深圳北" /></div>'
-      + '<div class="field"><label class="label">到达站</label><input class="input" id="f-to" value="' + esc(f.to_name) + '" placeholder="输入站名，如 龙川西" /></div>'
+      + '<div class="field"><label class="label">出发站</label><input class="input" id="f-from" value="' + esc(f.from_name) + '" placeholder="输入站名，如 深圳北" autocomplete="off" /><div class="suggest" id="sg-from" style="display:none"></div></div>'
+      + '<div class="field"><label class="label">到达站</label><input class="input" id="f-to" value="' + esc(f.to_name) + '" placeholder="输入站名，如 龙川西" autocomplete="off" /><div class="suggest" id="sg-to" style="display:none"></div></div>'
       + '<div class="field"><label class="label">出发日期</label><input class="input" type="date" id="f-date" value="' + esc(f.train_date) + '" /></div>'
       + '<div class="field"><label class="label">出发时段</label><div class="time-row"><input class="input" type="time" id="f-st" value="' + esc(f.start_time) + '" /><span class="muted">至</span><input class="input" type="time" id="f-et" value="' + esc(f.end_time) + '" /></div><div class="muted hint">支持跨午夜，如 21:00 至 03:00</div></div>'
       + '</div>'
@@ -340,11 +346,33 @@
       + '<div class="card">'
       + '<div class="field"><label class="label">备注（可选）</label><input class="input" id="f-remark" value="' + esc(f.remark) + '" placeholder="如：给爸爸的票" /></div>'
       + '<div class="field"><label class="label">查询间隔（分钟）</label><input class="input" type="number" id="f-interval" value="' + (f.interval_min || 5) + '" /><div class="muted hint">最小 1 分钟，太频繁可能被 12306 限流</div></div>'
-      + '<div class="row between field"><label class="label">启用监控</label><label class="switch"><input type="checkbox" id="f-enabled" ' + (f.enabled ? 'checked' : '') + ' /><span class="track"></span></label></div>'
+      + '<div class="row between field"><label class="label">启用监控</label><span class="switch" data-act="toggle-edit-enabled"><input type="checkbox" id="f-enabled" ' + (f.enabled ? 'checked' : '') + ' /><span class="track"></span></span></div>'
       + '</div>'
       + '<button class="btn-primary" data-act="save">保存</button>'
       + (state.editId ? '<button class="btn-ghost" data-act="del" style="margin-top:.16rem;color:var(--danger);border-color:var(--danger)">删除该监控</button>' : '');
     $('page-edit').innerHTML = html;
+  }
+  // 站点输入联想：输入站名时展示匹配车站（站名 + 电报码），点选后带入
+  function renderSuggest(side, kw) {
+    var box = $('sg-' + side);
+    if (!box) return;
+    var list = [];
+    if (window.STATIONS && window.STATIONS.suggest) list = window.STATIONS.suggest(kw, 8);
+    if (!kw || !list.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
+    var html = '';
+    list.forEach(function (name) {
+      var code = (window.STATIONS && window.STATIONS.STATION_MAP[name]) || '';
+      html += '<div class="suggest-item" data-act="pick-station" data-side="' + side + '" data-name="' + esc(name) + '" data-code="' + esc(code) + '">'
+        + '<span>' + esc(name) + '</span><span class="muted">' + esc(code) + '</span></div>';
+    });
+    box.innerHTML = html;
+    box.style.display = 'block';
+  }
+  function pickStation(side, name, code) {
+    editForm[side + '_name'] = name;
+    editForm[side + '_code'] = code;
+    if ($(side === 'from' ? 'f-from' : 'f-to')) $(side === 'from' ? 'f-from' : 'f-to').value = name;
+    renderSuggest(side, '');
   }
   function collectForm() {
     var f = editForm;
@@ -355,24 +383,34 @@
     f.end_time = $('f-et').value;
     f.remark = $('f-remark').value.trim();
     f.interval_min = Math.max(1, parseInt($('f-interval').value || '5', 10));
-    f.enabled = $('f-enabled').checked;
+    f.enabled = !!$('f-enabled').checked;
+    // 用电报码库兜底解析：即使没点联想，输入合法站名也能带出 code（对齐原版 save）
+    if (window.STATIONS && window.STATIONS.resolve) {
+      var fr = window.STATIONS.resolve(f.from_name);
+      var to = window.STATIONS.resolve(f.to_name);
+      if (fr) { f.from_name = fr.name; f.from_code = fr.code; }
+      if (to) { f.to_name = to.name; f.to_code = to.code; }
+    }
     return f;
   }
   function saveForm() {
     var f = collectForm();
     if (!f.from_name || !f.to_name) { toast('请填写出发站和到达站'); return; }
+    if (window.STATIONS && window.STATIONS.resolve) {
+      if (!window.STATIONS.resolve(f.from_name) || !window.STATIONS.resolve(f.to_name)) {
+        toast('站名无法识别，请从下拉列表中选择'); return;
+      }
+    }
+    var afterSave = function (msg) {
+      toast(msg);
+      // 保存成功后明确跳回监控页并重新加载，避免停留在编辑页
+      switchTab('index');
+      reloadTasks();
+    };
     if (state.editId) {
-      api('PUT', '/tasks/' + state.editId, f, function () {
-        var idx = state.tasks.findIndex(function (x) { return String(x.id) === String(state.editId); });
-        if (idx >= 0) state.tasks[idx] = Object.assign({}, state.tasks[idx], f);
-        toast('已保存'); back();
-      });
+      api('PUT', '/tasks/' + state.editId, f, function () { afterSave('已保存'); });
     } else {
-      api('POST', '/tasks', f, function (r) {
-        f.id = (r && r.id) || (Date.now() % 100000);
-        state.tasks.unshift(f);
-        toast('已添加监控'); back();
-      });
+      api('POST', '/tasks', f, function () { afterSave('已添加监控'); });
     }
   }
 
@@ -503,6 +541,13 @@
       if (act === 'detail') { openDetail(el.getAttribute('data-id')); }
       else if (act === 'add') { openEdit(null); }
       else if (act === 'edit') { openEdit(id); }
+      else if (act === 'pick-station') { pickStation(el.getAttribute('data-side'), el.getAttribute('data-name'), el.getAttribute('data-code')); }
+      else if (act === 'toggle-edit-enabled') {
+        if (editForm) {
+          editForm.enabled = !editForm.enabled;
+          var cb = $('f-enabled'); if (cb) cb.checked = editForm.enabled;
+        }
+      }
       else if (act === 'query') {
         api('POST', '/tasks/' + id + '/query-once', null, function () { toast('查询完成'); reloadTasks(); });
       }
@@ -542,6 +587,12 @@
       var name = s.getAttribute('data-seat');
       editForm.seats[name] = !editForm.seats[name];
       s.classList.toggle('checked', !!editForm.seats[name]);
+    });
+
+    // 站点输入联想：输入站名时实时展示匹配车站
+    document.addEventListener('input', function (e) {
+      if (e.target.id === 'f-from') renderSuggest('from', e.target.value);
+      else if (e.target.id === 'f-to') renderSuggest('to', e.target.value);
     });
 
     // 开关切换（任务卡片 / 编辑页）
