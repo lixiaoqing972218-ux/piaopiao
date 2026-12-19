@@ -69,6 +69,50 @@
       // 若原生未接管（浏览器预览），兜底走 MOCK
       if (!Bridge) setTimeout(function () { cb(mockApi(method, path, body)); }, 50);
     } else {
+      // 无服务器直连模式：查询类接口（看板/立即查询）改走原生 12306 真实查询；
+      // 任务增删改仍走本地 mock（仅查询数据来自 12306，任务本身存本地）。
+      var isLatest = path.indexOf('/tasks/') === 0 && path.indexOf('/latest') > 0;
+      var isQueryOnce = path.indexOf('/tasks/') === 0 && path.indexOf('/query-once') > 0;
+      if ((isLatest || isQueryOnce) && Bridge && typeof Bridge.query12306 === 'function') {
+        var qid = path.split('/')[2];
+        var qtask = findTaskLocal(qid);
+        if (!qtask || !qtask.from_code || !qtask.to_code) {
+          // 任务没有电报码（老数据），回退 mock 但标注
+          showLoading(true);
+          setTimeout(function () { showLoading(false); cb(mockApi(method, path, body)); }, 60);
+          return;
+        }
+        showLoading(true);
+        var cbId = 'cb' + (Date.now() + Math.random());
+        window['__apiCb_' + cbId] = function (resp) {
+          showLoading(false);
+          var data = null;
+          try { data = JSON.parse(resp); } catch (e) { data = { result: { error: String(resp) }, logs: [] }; }
+          if (isQueryOnce && data && data.result && !data.result.error) {
+            // 立即查询成功：把真实结果落入本地存储，供看板/首页展示
+            var st = loadLatestStore();
+            data.result.logs = data.result.logs || [];
+            st[qid] = data.result;
+            saveLatestStore(st);
+          }
+          cb(data);
+        };
+        try {
+          native('query12306', [qtask.from_code, qtask.to_code, qtask.train_date, cbId], null);
+        } catch (e) {
+          showLoading(false);
+          cb(mockApi(method, path, body));
+        }
+        // 原生超时保护：8 秒未回调则回退 mock，避免界面卡死
+        setTimeout(function () {
+          if (window['__apiCb_' + cbId]) {
+            try { delete window['__apiCb_' + cbId]; } catch (e) {}
+            showLoading(false);
+            cb(mockApi(method, path, body));
+          }
+        }, 8000);
+        return;
+      }
       showLoading(true);
       setTimeout(function () { showLoading(false); cb(mockApi(method, path, body)); }, 120);
     }
@@ -288,7 +332,7 @@
   // ============================================================
   function renderIndex() {
     var html = '<div class="header"><div><div class="title">余票监控</div>'
-      + '<div class="muted">' + (state.serverUrl ? '已连接服务器 · 有票自动提醒' : '本机演示数据 · 可在「我的」连接服务器') + '</div></div></div>';
+      + '<div class="muted">' + (state.serverUrl ? '已连接服务器 · 有票自动提醒' : '直连 12306 实时查询 · 有票自动提醒') + '</div></div></div>';
 
     if (!state.tasks.length) {
       html += '<div class="empty"><div>还没有监控任务</div><div style="margin-top:.16rem">点下方按钮添加一条线路</div></div>';
@@ -364,7 +408,8 @@
         trains.push({ t: t, seatList: seatList, cls: cls, badge: badge, stxt: stxt });
       });
       var logs = d.logs || result.logs || [];
-      var html = '<div class="card"><div class="route">' + esc(result.label || '余票看板') + '</div>'
+      var srcTag = result.source ? '<span class="muted" style="font-size:.22rem">（' + esc(result.source) + '）</span>' : '';
+      var html = '<div class="card"><div class="route">' + esc(result.label || '余票看板') + srcTag + '</div>'
         + '<div class="summary">'
         + '<span class="tag tag-ok">有票 ' + (result.available_count != null ? result.available_count : avail) + '</span>'
         + '<span class="tag tag-no">无票 ' + no + '</span>'

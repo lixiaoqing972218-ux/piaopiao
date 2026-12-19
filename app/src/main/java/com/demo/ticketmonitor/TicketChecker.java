@@ -58,7 +58,8 @@ public class TicketChecker {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String base = sp.getString(KEY_SERVER, "");
         if (base == null || base.trim().isEmpty()) {
-            return checkDemo();
+            // 未配置服务器：直连 12306 查真实余票（无需服务器）
+            return checkDirect12306();
         }
         try {
             return checkServer(base.trim(), sp.getString(KEY_TOKEN, ""));
@@ -134,15 +135,12 @@ public class TicketChecker {
     }
 
     /**
-     * 本机模拟模式：读取前端同步过来的监控任务，基于用户真正设定的线路/席别/时段生成提醒，
-     * 不再弹写死的随机车次（G101 北京南→上海虹桥 之类与用户任务无关的内容）。
-     * 注意：不配服务器时 APK 无法直连 12306（风控+机房 IP 会被封），此处只能用模拟数据演示
-     * 保活/通知链路；要查真实余票请在「我的」页配置后端服务器地址。
+     * 直连 12306 模式（无需服务器）：读取前端同步过来的监控任务，逐个真实查询 12306 余票，
+     * 按用户设定的出发时段 + 关注席别判断有票，同一车次当天去重后弹窗。
+     * 这与 Ticket12306.query() 共用同一套解析逻辑，前端"立即查询/看板"也用它，数据一致。
      */
-    private Result checkDemo() {
+    private Result checkDirect12306() {
         round++;
-        boolean demoAlert = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean("demo_alert", false);
 
         // 读取前端同步过来的任务列表
         JSONArray tasks = new JSONArray();
@@ -162,44 +160,71 @@ public class TicketChecker {
             }
         }
         if (enabled.length() == 0) {
-            return new Result(false, "[" + now() + "] 本机模拟：尚无启用的监控任务，请先在「监控」页添加并开启任务");
+            return new Result(false, "[" + now() + "] 12306 直连：尚无启用的监控任务");
         }
 
-        // 轮转选中一个任务，车次/席别都贴合该任务
-        // getJSONObject 会抛受检异常 JSONException，必须捕获，否则编译不过
-        String from = "深圳北", to = "广州南", date = "", start = "", taskId = "";
-        String seat = "二等座";
-        try {
-            JSONObject task = enabled.getJSONObject((round - 1) % enabled.length());
-            from = task.optString("from_name", "深圳北");
-            to = task.optString("to_name", "广州南");
-            date = task.optString("train_date", "");
-            start = task.optString("start_time", "");
-            taskId = task.optString("id", "");
-            seat = pickSeat(task.optJSONObject("seats"));
-        } catch (Exception ignored) {
+        String today = new SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(new Date());
+        int checked = 0, newTicket = 0;
+        StringBuilder found = new StringBuilder();
+        String lastErr = "";
+
+        for (int i = 0; i < enabled.length(); i++) {
+            JSONObject task = null;
+            try { task = enabled.getJSONObject(i); } catch (Exception ignored) {}
+            if (task == null) continue;
+
+            String start = task.optString("start_time", "");
+            String end = task.optString("end_time", "");
+            String taskId = task.optString("id", "");
+            JSONObject seats = task.optJSONObject("seats");
+
+            // 真实查询 12306
+            JSONObject latest = Ticket12306.queryForTask(task.toString());
+            Object err = latest.opt("error");
+            if (err != null && err != JSONObject.NULL) {
+                lastErr = String.valueOf(err);
+                continue;
+            }
+            JSONArray trains = latest.optJSONArray("trains");
+            if (trains == null) continue;
+
+            for (int j = 0; j < trains.length(); j++) {
+                JSONObject tr = null;
+                try { tr = trains.getJSONObject(j); } catch (Exception ignored) {}
+                if (tr == null || tr.optBoolean("paused", false)) continue;
+                String dep = tr.optString("start_time", "");
+                checked++;
+                if (!inWindow(dep, start, end)) continue;
+
+                JSONObject seatMap = tr.optJSONObject("seat_map");
+                if (seatMap == null || seats == null) continue;
+                String hit = null;
+                Iterator<String> keys = seats.keys();
+                while (keys.hasNext()) {
+                    String name = keys.next();
+                    if (!seats.optBoolean(name, false)) continue;
+                    String v = seatMap.optString(name, "");
+                    if (isAvailable(v)) { hit = name + ":" + v; break; }
+                }
+                if (hit == null) continue;
+
+                String code = tr.optString("train_code", "");
+                String label = tr.optString("from_station", "") + "→" + tr.optString("to_station", "");
+                String key = today + "_" + code + "_" + taskId;
+                if (!ALERTED.add(key)) continue;   // 当天该车次已提醒过
+
+                newTicket++;
+                if (found.length() < 90) {
+                    if (found.length() > 0) found.append("；");
+                    found.append(code).append(" ").append(label).append(" ").append(hit);
+                }
+            }
         }
 
-        // 用任务字段生成相对稳定的车次号，避免每次都变
-        int seed = (from + to + taskId).hashCode() & 0x7fffffff;
-
-        String[] prefixes = {"G", "D", "C", "K"};
-        String code = prefixes[seed % prefixes.length] + String.valueOf(100 + (seed % 8900));
-        String depTime = start.length() >= 5 ? start : "07:00";
-
-        boolean hasTicket = (seed + round) % 3 == 0;
-
-        boolean shouldAlert = hasTicket && demoAlert;
-        String summary;
-        if (hasTicket) {
-            summary = "[本机模拟 " + now() + "] " + code + " " + from + "→" + to
-                    + " " + date + " " + depTime + "发 · " + seat + " 有票 ✅"
-                    + (demoAlert ? "" : "（模拟弹窗已关，仅记录）");
-        } else {
-            summary = "[本机模拟 " + now() + "] 第" + round + "次查 " + from + "→" + to
-                    + " " + code + " " + seat + " 无票";
-        }
-        return new Result(shouldAlert, summary);
+        String summary = "[" + now() + "] 12306 实时查 " + checked + " 趟 · " + newTicket + " 趟新有票"
+                + (found.length() > 0 ? " · " + found : "")
+                + (newTicket == 0 && !lastErr.isEmpty() ? "（最近错误：" + lastErr + "）" : "");
+        return new Result(newTicket > 0, summary);
     }
 
     /** 取用户勾选的第一个席别名 */

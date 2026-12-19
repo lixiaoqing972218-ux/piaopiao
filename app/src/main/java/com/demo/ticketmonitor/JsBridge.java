@@ -159,6 +159,27 @@ public class JsBridge {
         });
     }
 
+    // ---------------- 12306 直连查询（无需服务器）----------------
+
+    /**
+     * 前端"立即查询/余票看板"调用：直连 12306 查真实余票，结果异步回调 JS。
+     * 回调格式与后端 /tasks/{id}/latest 一致：{"result":{...},"logs":[]}，
+     * 这样前端 renderDetail 无需改动数据结构即可显示真实车次。
+     */
+    @JavascriptInterface
+    public void query12306(final String fromCode, final String toCode, final String date, final String cbId) {
+        new Thread(() -> {
+            org.json.JSONObject result = Ticket12306.query(fromCode, toCode, date);
+            org.json.JSONObject wrapper = new org.json.JSONObject();
+            try {
+                wrapper.put("result", result);
+                wrapper.put("logs", new org.json.JSONArray());
+            } catch (Exception ignored) {
+            }
+            callback(cbId, wrapper.toString());
+        }).start();
+    }
+
     // ---------------- 保活服务 / 通知 / 权限 ----------------
 
     @JavascriptInterface

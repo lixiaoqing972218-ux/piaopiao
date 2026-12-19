@@ -13,8 +13,8 @@ android {
         // 降到 33：Android 14 的"全屏通知权限默认只给通话/闹钟类"限制
         // 只针对 targetSdk 34+ 生效。降到 33 后，锁屏全屏弹窗按旧规则默认放行。
         targetSdk 33
-        versionCode 5      // 升版本码，确保覆盖安装顺利
-        versionName "1.3"
+        versionCode 6      // 升版本码，确保覆盖安装顺利
+        versionName "1.4"
 
     }
 
