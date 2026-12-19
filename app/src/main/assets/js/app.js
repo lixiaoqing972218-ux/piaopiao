@@ -213,7 +213,7 @@
       (result.trains || []).forEach(function (t) {
         var seatList = Object.keys(t.seat_map || {}).map(function (name) {
           return { name: name, value: t.seat_map[name], available: M.isAvailable(t.seat_map[name]) && !t.paused };
-        };
+        });
         var any = seatList.some(function (s) { return s.available; });
         var cls = 'unavailable', badge = 'tag-no', stxt = '无票';
         if (t.paused) { cls = 'paused'; badge = 'tag-warn'; stxt = '暂停'; paused++; }
