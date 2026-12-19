@@ -136,7 +136,7 @@ public class JsBridge {
     private String readStream(InputStream is) {
         if (is == null) return "";
         StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8")) {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
             String line;
             while ((line = br.readLine()) != null) sb.append(line);
         } catch (Exception ignored) {
