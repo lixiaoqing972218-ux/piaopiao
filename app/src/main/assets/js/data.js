@@ -14,38 +14,8 @@
     return names.length ? names.join('/') : '未选席别';
   }
 
-  var tasks = [
-    {
-      id: 1,
-      from_name: '深圳北', to_name: '上海虹桥',
-      from_code: 'IOQ', to_code: 'AOH',
-      train_date: '2026-12-20',
-      start_time: '07:00', end_time: '12:00',
-      seats: { '一等座': true, '二等座': true, '无座': true },
-      remark: '周末出差，尽量上午到',
-      enabled: true, interval_min: 5
-    },
-    {
-      id: 2,
-      from_name: '深圳北', to_name: '广州南',
-      from_code: 'IOQ', to_code: 'IZQ',
-      train_date: '2026-12-21',
-      start_time: '08:00', end_time: '10:00',
-      seats: { '二等座': true, '无座': true },
-      remark: '',
-      enabled: true, interval_min: 3
-    },
-    {
-      id: 3,
-      from_name: '北京南', to_name: '上海虹桥',
-      from_code: 'VNP', to_code: 'AOH',
-      train_date: '2026-12-22',
-      start_time: '09:00', end_time: '14:00',
-      seats: { '商务座': true, '二等座': true },
-      remark: '备选线路',
-      enabled: false, interval_min: 10
-    }
-  ];
+  // 默认不预置任何监控任务；用户添加的任务由本地持久化保存（见 app.js）
+  var tasks = [];
 
   var latest = {
     '1': {

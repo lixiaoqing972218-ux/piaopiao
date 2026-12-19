@@ -80,19 +80,65 @@
     if (fn) { fn(respJson); try { delete window['__apiCb_' + cbId]; } catch (e) {} }
   };
 
-  // ---------- MOCK 数据接口 ----------
+  // ---------- 演示模式本地持久化（增删改真正落地）----------
+  // 内存兜底 + localStorage 双写：即使 WebView 未开启 localStorage，本次会话内增删也有效
+  var LS_KEY = 'ticket_monitor_tasks_v1';
+  var demoStore = null;
+  function loadLocalTasks() {
+    if (demoStore !== null) return demoStore;
+    try {
+      var s = localStorage.getItem(LS_KEY);
+      if (s) { var a = JSON.parse(s); demoStore = (a && a.length) ? a : []; return demoStore; }
+    } catch (e) {}
+    demoStore = [];
+    return demoStore;
+  }
+  function saveLocalTasks(list) {
+    demoStore = list;
+    try { localStorage.setItem(LS_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
+  // ---------- MOCK 数据接口（有状态）----------
   function mockApi(method, path, body) {
-    if (path === '/tasks' && method === 'GET') return { tasks: M.tasks };
+    if (path === '/tasks' && method === 'GET') return { tasks: loadLocalTasks() };
     if (path.indexOf('/tasks/') === 0 && path.indexOf('/latest') > 0) {
       var id = path.split('/')[2];
       var r = JSON.parse(JSON.stringify(M.latest[id] || { label: '', error: null, trains: [], logs: [], raw_count: 0, available_count: 0 }));
       return { result: r, logs: r.logs || [] };
     }
     if (path.indexOf('/tasks/') === 0 && path.indexOf('/query-once') > 0) return { ok: true };
-    if (method === 'POST' && path === '/tasks') return { ok: true, id: 99 };
-    if (method === 'PUT' && path.indexOf('/tasks/') === 0) return { ok: true };
-    if (method === 'DELETE') return { ok: true };
-    if (path.indexOf('/toggle') > 0) return { ok: true };
+    if (method === 'POST' && path === '/tasks') {
+      var list = loadLocalTasks();
+      var newId = Date.now() % 1000000;
+      var nt = {}; for (var k in body) nt[k] = body[k];
+      nt.id = newId;
+      list.unshift(nt);
+      saveLocalTasks(list);
+      return { ok: true, id: newId };
+    }
+    if (method === 'PUT' && path.indexOf('/tasks/') === 0) {
+      var uid = path.split('/')[2];
+      var list = loadLocalTasks();
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].id) === String(uid)) { list[i] = Object.assign({}, list[i], body, { id: list[i].id }); break; }
+      }
+      saveLocalTasks(list);
+      return { ok: true };
+    }
+    if (method === 'DELETE' && path.indexOf('/tasks/') === 0) {
+      var did = path.split('/')[2];
+      saveLocalTasks(loadLocalTasks().filter(function (t) { return String(t.id) !== String(did); }));
+      return { ok: true };
+    }
+    if (path.indexOf('/toggle') > 0) {
+      var tid = path.split('/')[2];
+      var list = loadLocalTasks();
+      for (var j = 0; j < list.length; j++) {
+        if (String(list[j].id) === String(tid)) { list[j].enabled = !!(body && body.enabled); break; }
+      }
+      saveLocalTasks(list);
+      return { ok: true };
+    }
     if (path === '/notify/config') return { quota: 5 };
     return { ok: true };
   }
@@ -455,6 +501,7 @@
       var id = el.getAttribute('data-id');
 
       if (act === 'detail') { openDetail(el.getAttribute('data-id')); }
+      else if (act === 'add') { openEdit(null); }
       else if (act === 'edit') { openEdit(id); }
       else if (act === 'query') {
         api('POST', '/tasks/' + id + '/query-once', null, function () { toast('查询完成'); reloadTasks(); });
