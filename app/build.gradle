@@ -10,9 +10,11 @@ android {
     defaultConfig {
         applicationId "com.demo.ticketmonitor"
         minSdk 26          // Android 8.0，通知渠道原生支持
-        targetSdk 34
-        versionCode 1
-        versionName "1.0-demo"
+        // 降到 33：Android 14 的"全屏通知权限默认只给通话/闹钟类"限制
+        // 只针对 targetSdk 34+ 生效。降到 33 后，锁屏全屏弹窗按旧规则默认放行。
+        targetSdk 33
+        versionCode 3      // 升版本码，确保覆盖安装顺利
+        versionName "1.1"
     }
 
     buildTypes {

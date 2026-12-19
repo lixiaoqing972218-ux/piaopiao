@@ -1,0 +1,132 @@
+/* 复刻小程序视觉：蓝主题 #1a73e8、卡片、圆角标签、底部 TabBar
+   尺寸沿用小程序 rpx 思路：JS 会设 1rem = 屏宽/750*100，故 1rpx = 0.01rem */
+:root{
+  --primary:#1a73e8; --success:#008a2e; --danger:#d10000; --warn:#b36b00;
+  --bg:#f5f6f8; --muted:#8a8f99; --line:#eee;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+html{font-size:13.333vw} /* 1rem = 100rpx；屏宽<=750px 时锁定在 750px 基准由 JS 覆盖 */
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:#222;background:var(--bg);font-size:.28rem;line-height:1.5;
+  max-width:750px;margin:0 auto;min-height:100vh;
+}
+button,input,select{font-family:inherit;font-size:inherit;outline:none;border:none}
+button{cursor:pointer;background:none}
+
+/* 顶部导航栏 */
+#navbar{
+  position:fixed;top:0;left:0;right:0;max-width:750px;margin:0 auto;z-index:50;
+  height:.92rem;background:var(--primary);color:#fff;display:flex;align-items:center;
+  padding:0 .28rem;padding-top:env(safe-area-inset-top);
+  height:calc(.92rem + env(safe-area-inset-top));
+}
+.nav-title{flex:1;text-align:center;font-size:.34rem;font-weight:600}
+.nav-back,.nav-right{width:.6rem;font-size:.6rem;line-height:1;color:#fff;visibility:hidden}
+.nav-back.show{visibility:visible}
+
+/* 页面容器 */
+#pages{padding-top:calc(.92rem + env(safe-area-inset-top));padding-bottom:calc(1.1rem + env(safe-area-inset-bottom))}
+.page{display:none;padding:.24rem}
+.page.active{display:block}
+
+/* 通用卡片 / 按钮 / 标签（对齐 app.wxss） */
+.card{background:#fff;border-radius:.16rem;padding:.24rem;margin-bottom:.2rem;box-shadow:0 2rpx 12rpx rgba(0,0,0,.04)}
+.btn-primary{background:var(--primary);color:#fff;border-radius:.12rem;font-size:.3rem;padding:.18rem 0;text-align:center;width:100%;display:block}
+.btn-primary:active{opacity:.85}
+.btn-ghost{background:#fff;color:var(--primary);border:2rpx solid var(--primary);border-radius:.12rem;text-align:center;width:100%;padding:.18rem 0;display:block}
+.muted{color:var(--muted);font-size:.24rem}
+.tag{display:inline-block;padding:4rpx 14rpx;border-radius:999rpx;font-size:.22rem}
+.tag-ok{background:#d8f5e2;color:var(--success)}
+.tag-no{background:#ffe0e0;color:var(--danger)}
+.tag-warn{background:#fff0d6;color:var(--warn)}
+.row{display:flex;align-items:center}
+.between{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.empty{text-align:center;color:#9aa0aa;padding:1.2rem .4rem;font-size:.26rem}
+.section-title{font-size:.32rem;font-weight:700;margin-bottom:.12rem}
+.desc{line-height:1.7;margin-bottom:.2rem}
+.label{font-size:.26rem;color:#555;margin-bottom:.1rem;display:block}
+.field{margin-bottom:.2rem}
+.input{background:#f7f8fa;border-radius:.1rem;padding:.18rem .2rem;font-size:.28rem;width:100%;border:1rpx solid #eee}
+.hint{margin-top:.16rem}
+.link{color:var(--primary)}
+
+/* ---------- 监控页 index ---------- */
+.header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:.24rem}
+.title{font-size:.4rem;font-weight:700}
+.task{padding:.28rem .24rem .2rem}
+.route{font-size:.32rem;font-weight:600}
+.arrow{color:var(--primary)}
+.status{padding:8rpx 18rpx;border-radius:999rpx;font-size:.22rem;margin-left:.16rem;white-space:nowrap}
+.status.on{background:#d8f5e2;color:var(--success)}
+.status.off{background:#eee;color:#888}
+.remark{margin-top:.12rem;color:#666;font-size:.24rem}
+.latest{margin-top:.16rem;padding:.14rem .18rem;background:#f0f7ff;border-radius:.1rem;font-size:.24rem;color:#1a5fb4}
+.actions{display:flex;align-items:center;gap:.14rem;margin-top:.18rem}
+.mini{margin:0;padding:0 .2rem;font-size:.24rem;background:#f5f6f8;border-radius:.08rem;color:#333;border:1rpx solid #e5e5e5}
+.mini.danger{color:var(--danger)}
+.switch{margin-left:auto;position:relative;width:.88rem;height:.5rem;flex-shrink:0}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;z-index:2}
+.switch .track{position:absolute;inset:0;background:#ccc;border-radius:999rpx;transition:.2s}
+.switch .track::after{content:"";position:absolute;top:2rpx;left:2rpx;width:calc(.5rem - 4rpx);height:calc(.5rem - 4rpx);background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked + .track{background:var(--primary)}
+.switch input:checked + .track::after{transform:translateX(.38rem)}
+.add-btn{margin-top:.24rem}
+
+/* ---------- 余票看板 detail ---------- */
+.summary{margin-top:.16rem;display:flex;align-items:center;gap:.12rem;flex-wrap:wrap}
+.train{background:#fff;border-radius:.14rem;padding:.22rem .24rem;margin-bottom:.16rem;border-left:8rpx solid #ccc}
+.train.available{border-left-color:var(--success);background:#f4fbf6}
+.train.paused{border-left-color:var(--warn);background:#fffbf3}
+.train.unavailable{border-left-color:#d8dade}
+.code{font-size:.32rem;font-weight:700}
+.time{color:#666;font-size:.26rem;margin-top:.08rem}
+.seats{display:flex;flex-wrap:wrap;gap:.1rem;margin-top:.12rem}
+.seat-chip{font-size:.22rem;color:#999;background:#f0f1f3;padding:6rpx 14rpx;border-radius:.08rem}
+.seat-chip.seat-ok{color:var(--success);background:#d8f5e2;font-weight:600}
+.logs{margin-top:.08rem}
+.log-row{display:flex;justify-content:space-between;padding:.1rem 0;border-bottom:2rpx solid #f2f2f2;font-size:.24rem}
+
+/* ---------- 编辑页 edit ---------- */
+.seats-grid{display:flex;flex-wrap:wrap;gap:.12rem}
+.seat-opt{font-size:.24rem;padding:.1rem .2rem;border-radius:.08rem;background:#f0f1f3;color:#888;border:2rpx solid transparent}
+.seat-opt.checked{background:#e8f2fe;color:var(--primary);border-color:var(--primary)}
+.suggest{margin-top:.08rem;border:1rpx solid #eee;border-radius:.1rem;overflow:hidden}
+.suggest-item{padding:.14rem .2rem;border-bottom:1rpx solid #f2f2f2;font-size:.26rem}
+.picker{background:#f7f8fa;border-radius:.1rem;padding:.18rem .2rem;font-size:.28rem}
+.time-row{display:flex;align-items:center;gap:.1rem}
+
+/* ---------- 通知页 settings ---------- */
+.quota-row{padding:.16rem 0 .24rem}
+.quota{font-size:.44rem;color:var(--primary);font-weight:700}
+.notif-state{padding:.16rem .2rem;border-radius:.1rem;background:#f0f7ff;color:#1a5fb4;font-size:.26rem;margin-bottom:.16rem}
+.notif-state.off{background:#fff0f0;color:var(--danger)}
+.kv-row{display:flex;justify-content:space-between;padding:.14rem 0;border-bottom:2rpx solid #f2f2f2;font-size:.26rem}
+
+/* ---------- 我的页 mine ---------- */
+.profile{display:flex;align-items:center;gap:.2rem}
+.avatar{width:1.1rem;height:1.1rem;border-radius:50%;background:linear-gradient(135deg,#1a73e8,#69a7ff);color:#fff;display:flex;align-items:center;justify-content:center;font-size:.44rem;font-weight:700;flex-shrink:0}
+.nickname{font-size:.32rem;font-weight:600}
+.footer{text-align:center;margin-top:.3rem}
+
+/* ---------- 登录页 login ---------- */
+.login-page{min-height:100vh;background:#fff;padding:.8rem .5rem}
+.brand{text-align:center;margin-bottom:.6rem}
+.logo{width:1.3rem;height:1.3rem;line-height:1.3rem;border-radius:.28rem;background:var(--primary);color:#fff;font-size:.6rem;font-weight:700;margin:0 auto .2rem}
+.app-name{font-size:.4rem;font-weight:700}
+.slogan{color:var(--muted);font-size:.26rem;margin-top:.1rem}
+.form-card{border:1rpx solid #eee;border-radius:.16rem;padding:.3rem;box-shadow:0 4rpx 20rpx rgba(0,0,0,.05)}
+.card-title{font-size:.34rem;font-weight:700;margin-bottom:.3rem}
+.field-row{display:flex;align-items:center;border-bottom:2rpx solid #f2f2f2;padding:.18rem 0;margin-bottom:.16rem}
+.field-label{width:1.2rem;font-size:.28rem;color:#555}
+.field-input{flex:1;font-size:.28rem}
+.login-btn{margin-top:.3rem}
+.privacy{text-align:center;color:#aaa;font-size:.24rem;margin-top:.4rem}
+
+/* ---------- Toast / Loading ---------- */
+.toast{position:fixed;left:50%;bottom:2rem;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#fff;padding:.16rem .3rem;border-radius:.1rem;font-size:.26rem;z-index:200;opacity:0;pointer-events:none;transition:opacity .2s;max-width:80%;text-align:center}
+.toast.show{opacity:1}
+.loading-mask{position:fixed;inset:0;background:rgba(0,0,0,.25);display:none;align-items:center;justify-content:center;z-index:150}
+.loading-mask.show{display:flex}
+.loading-box{background:rgba(0,0,0,.75);color:#fff;padding:.24rem .4rem;border-radius:.12rem;font-size:.28rem}

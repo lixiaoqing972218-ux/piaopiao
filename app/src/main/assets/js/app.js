@@ -1,0 +1,546 @@
+/* ============================================================
+   余票提醒助手 · WebView 主逻辑
+   - 复刻小程序 6 个页面的渲染与交互
+   - 数据层：默认用 MOCK 真实结构演示数据；配置服务器后走真实后端
+   - 通过 window.Android 与原生桥接（服务器配置 / 通知 / 保活服务 / HTTP）
+   ============================================================ */
+(function () {
+  var M = window.MOCK;
+  var Bridge = window.Android; // 原生注入；浏览器预览时为空，用本地兜底
+
+  // ---------- 全局状态 ----------
+  var state = {
+    page: 'index',          // 当前页面
+    tab: 'index',           // 当前 tab
+    stack: [],              // 页面返回栈
+    tasks: [],              // 监控任务
+    latestData: {},         // 每个任务的最新查询结果（真实模式来自后端）
+    serverUrl: '',          // 服务器地址
+    loggedIn: true,         // 演示模式默认已登录
+    detailId: null,         // 当前看板任务 id
+    editId: null,           // 当前编辑任务 id（null=新增）
+    loading: false
+  };
+
+  // ---------- 工具 ----------
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function setRem() {
+    var w = Math.min(document.documentElement.clientWidth || window.innerWidth, 750);
+    document.documentElement.style.fontSize = (w / 750 * 100) + 'px';
+  }
+  var toastTimer;
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+  function showLoading(on) {
+    state.loading = on;
+    $('loading').classList.toggle('show', !!on);
+  }
+
+  // ---------- 原生桥接（带浏览器兜底） ----------
+  function native(method, args, fallback) {
+    if (Bridge && typeof Bridge[method] === 'function') {
+      try { return Bridge[method].apply(Bridge, args || []); }
+      catch (e) { return fallback; }
+    }
+    return fallback;
+  }
+
+  // 统一 API：配置服务器则走原生 HTTP，否则用 MOCK
+  function api(method, path, body, cb) {
+    if (state.serverUrl) {
+      showLoading(true);
+      // 原生异步 HTTP，回调通过 window.__apiCb
+      var cbId = 'cb' + (Date.now() + Math.random());
+      window['__apiCb_' + cbId] = function (resp) {
+        showLoading(false);
+        var data = null;
+        try { data = JSON.parse(resp); } catch (e) { data = { error: resp }; }
+        cb(data);
+      };
+      native('apiRequest', [method, path, body ? JSON.stringify(body) : '', cbId], null);
+      // 若原生未接管（浏览器预览），兜底走 MOCK
+      if (!Bridge) setTimeout(function () { cb(mockApi(method, path, body)); }, 50);
+    } else {
+      showLoading(true);
+      setTimeout(function () { showLoading(false); cb(mockApi(method, path, body)); }, 120);
+    }
+  }
+
+  // 由原生回调触发：window.__apiCb_cbxxx(respJson)
+  window.__apiDispatch = function (cbId, respJson) {
+    var fn = window['__apiCb_' + cbId];
+    if (fn) { fn(respJson); try { delete window['__apiCb_' + cbId]; } catch (e) {} }
+  };
+
+  // ---------- MOCK 数据接口 ----------
+  function mockApi(method, path, body) {
+    if (path === '/tasks' && method === 'GET') return { tasks: M.tasks };
+    if (path.indexOf('/tasks/') === 0 && path.indexOf('/latest') > 0) {
+      var id = path.split('/')[2];
+      var r = JSON.parse(JSON.stringify(M.latest[id] || { label: '', error: null, trains: [], logs: [], raw_count: 0, available_count: 0 }));
+      return { result: r, logs: r.logs || [] };
+    }
+    if (path.indexOf('/tasks/') === 0 && path.indexOf('/query-once') > 0) return { ok: true };
+    if (method === 'POST' && path === '/tasks') return { ok: true, id: 99 };
+    if (method === 'PUT' && path.indexOf('/tasks/') === 0) return { ok: true };
+    if (method === 'DELETE') return { ok: true };
+    if (path.indexOf('/toggle') > 0) return { ok: true };
+    if (path === '/notify/config') return { quota: 5 };
+    return { ok: true };
+  }
+
+  // ============================================================
+  //  路由
+  // ============================================================
+  function navigate(page, opts) {
+    opts = opts || {};
+    if (state.page !== page && state.stack.indexOf(state.page) < 0 && isSubPage(state.page)) {
+      state.stack.push(state.page);
+    }
+    state.page = page;
+    document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
+    $('page-' + page).classList.add('active');
+
+    var inTab = ['index', 'settings', 'mine'].indexOf(page) >= 0;
+    $('tabbar').style.display = inTab ? 'flex' : 'none';
+    if (inTab) state.tab = page;
+    $('nav-back').classList.toggle('show', !inTab || state.stack.length > 0);
+    updateTabHighlight();
+    window.scrollTo(0, 0);
+
+    var titles = { index: '余票提醒助手', settings: '通知设置', mine: '我的', detail: '余票看板', edit: state.editId ? '编辑监控' : '添加监控', login: '登录' };
+    $('nav-title').textContent = titles[page] || '余票提醒助手';
+  }
+  function isSubPage(p) { return ['detail', 'edit', 'login'].indexOf(p) >= 0; }
+  function switchTab(tab) {
+    state.stack = [];
+    navigate(tab);
+    render(tab);
+  }
+  function back() {
+    if (state.stack.length) {
+      var prev = state.stack.pop();
+      navigate(prev); render(prev);
+    } else if (state.page !== 'index' && ['index', 'settings', 'mine'].indexOf(state.page) < 0) {
+      navigate('index'); render('index');
+    } else {
+      native('backOrExit', [], null);
+    }
+  }
+  function updateTabHighlight() {
+    document.querySelectorAll('.tab').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-tab') === state.tab);
+    });
+  }
+
+  // ============================================================
+  //  监控页 index
+  // ============================================================
+  function renderIndex() {
+    var html = '<div class="header"><div><div class="title">余票监控</div>'
+      + '<div class="muted">' + (state.serverUrl ? '已连接服务器 · 有票自动提醒' : '本机演示数据 · 可在「我的」连接服务器') + '</div></div></div>';
+
+    if (!state.tasks.length) {
+      html += '<div class="empty"><div>还没有监控任务</div><div style="margin-top:.16rem">点下方按钮添加一条线路</div></div>';
+    } else {
+      state.tasks.forEach(function (t) {
+        var seatTxt = M.seatsText(t.seats);
+        var latest = state.latestData[t.id] || M.latest[t.id];
+        var latestText = '';
+        if (latest) {
+          if (latest.error) latestText = '查询异常：' + String(latest.error).slice(0, 12);
+          else latestText = '最近：共 ' + latest.raw_count + ' 趟 · ' + latest.available_count + ' 趟有票';
+        }
+        html += '<div class="card task">'
+          + '<div class="row between" data-act="detail" data-id="' + t.id + '">'
+          + '<div class="grow"><div class="route">' + esc(t.from_name) + ' <span class="arrow">→</span> ' + esc(t.to_name) + '</div>'
+          + '<div class="muted">' + esc(t.train_date) + ' · ' + esc(t.start_time) + '-' + esc(t.end_time) + ' · ' + esc(seatTxt) + '</div></div>'
+          + '<div class="status ' + (t.enabled ? 'on' : 'off') + '">' + (t.enabled ? '监控中' : '已暂停') + '</div></div>'
+          + (t.remark ? '<div class="remark">备注：' + esc(t.remark) + '</div>' : '')
+          + (latestText ? '<div class="latest">' + esc(latestText) + '</div>' : '')
+          + '<div class="actions">'
+          + '<button class="mini" data-act="query" data-id="' + t.id + '">立即查询</button>'
+          + '<button class="mini" data-act="edit" data-id="' + t.id + '">编辑</button>'
+          + '<button class="mini danger" data-act="del" data-id="' + t.id + '">删除</button>'
+          + '<label class="switch"><input type="checkbox" data-act="toggle" data-id="' + t.id + '" ' + (t.enabled ? 'checked' : '') + '><span class="track"></span></label>'
+          + '</div></div>';
+      });
+    }
+    html += '<button class="btn-primary add-btn" data-act="add">+ 添加监控任务</button>';
+    $('page-index').innerHTML = html;
+  }
+
+  function queryOnce(id) {
+    api('POST', '/tasks/' + id + '/query-once', null, function () {
+      toast('查询完成');
+      loadTasks(function () { render('index'); });
+    });
+  }
+  function toggleTask(id, on) {
+    api('POST', '/tasks/' + id + '/toggle', { enabled: on }, function () {
+      var t = findTask(id); if (t) t.enabled = on;
+      render('index'); toast(on ? '已开启监控' : '已暂停监控');
+    });
+  }
+  function removeTask(id) {
+    if (!window.confirm('确定删除这条监控任务？')) return;
+    api('DELETE', '/tasks/' + id, null, function () {
+      state.tasks = state.tasks.filter(function (t) { return t.id != id; });
+      render('index'); toast('已删除');
+    });
+  }
+  function findTask(id) {
+    for (var i = 0; state.tasks[i]; i++) if (String(state.tasks[i].id) === String(id)) return state.tasks[i];
+    return null;
+  }
+
+  // ============================================================
+  //  余票看板 detail
+  // ============================================================
+  function renderDetail() {
+    api('GET', '/tasks/' + state.detailId + '/latest', null, function (d) {
+      var result = d.result || {};
+      var trains = [];
+      var no = 0, paused = 0, avail = 0;
+      (result.trains || []).forEach(function (t) {
+        var seatList = Object.keys(t.seat_map || {}).map(function (name) {
+          return { name: name, value: t.seat_map[name], available: M.isAvailable(t.seat_map[name]) && !t.paused };
+        };
+        var any = seatList.some(function (s) { return s.available; });
+        var cls = 'unavailable', badge = 'tag-no', stxt = '无票';
+        if (t.paused) { cls = 'paused'; badge = 'tag-warn'; stxt = '暂停'; paused++; }
+        else if (t.has_ticket || any) { cls = 'available'; badge = 'tag-ok'; stxt = '有票'; avail++; }
+        else { no++; }
+        trains.push({ t: t, seatList: seatList, cls: cls, badge: badge, stxt: stxt });
+      });
+      var logs = d.logs || result.logs || [];
+      var html = '<div class="card"><div class="route">' + esc(result.label || '余票看板') + '</div>'
+        + '<div class="summary">'
+        + '<span class="tag tag-ok">有票 ' + (result.available_count != null ? result.available_count : avail) + '</span>'
+        + '<span class="tag tag-no">无票 ' + no + '</span>'
+        + '<span class="tag tag-warn">暂停 ' + paused + '</span>'
+        + '<span class="muted"> 共 ' + (result.raw_count || trains.length) + ' 趟</span></div></div>';
+
+      if (result.error) {
+        html += '<div class="empty">查询异常：' + esc(result.error) + '</div>';
+      } else if (!trains.length) {
+        html += '<div class="empty">暂无查询数据，点上方「立即查询」</div>';
+      } else {
+        trains.forEach(function (row) {
+          var t = row.t;
+          html += '<div class="train ' + row.cls + '">'
+            + '<div class="row between"><div class="code">' + esc(t.train_code) + '</div>'
+            + '<div class="tag ' + row.badge + '">' + row.stxt + '</div></div>'
+            + '<div class="time">' + esc(t.start_time) + ' 发 → ' + esc(t.arrive_time) + ' 到 · 历时 ' + esc(t.duration) + '</div>'
+            + '<div class="seats">';
+          row.seatList.forEach(function (s) {
+            html += '<span class="seat-chip ' + (s.available ? 'seat-ok' : '') + '">' + esc(s.name) + ':' + esc(s.value) + '</span>';
+          });
+          html += '</div></div>';
+        });
+      }
+      if (logs.length) {
+        html += '<div class="card logs"><div class="label">近期查询记录</div>';
+        logs.forEach(function (l) {
+          html += '<div class="log-row"><span>' + esc(l.queried_at) + '</span><span class="muted">' + l.raw_count + ' 趟 / ' + l.available_count + ' 有票</span></div>';
+        });
+        html += '</div>';
+      }
+      html += '<button class="btn-primary" data-act="refresh" style="margin-top:.1rem">立即查询 12306</button>';
+      $('page-detail').innerHTML = html;
+    });
+  }
+
+  // ============================================================
+  //  编辑页 edit
+  // ============================================================
+  var editForm = null;
+  function openEdit(id) {
+    state.editId = id || null;
+    if (id) {
+      var t = state.tasks.filter(function (x) { return String(x.id) === String(id); })[0];
+      editForm = t ? JSON.parse(JSON.stringify(t)) : blankForm();
+    } else {
+      editForm = blankForm();
+    }
+    navigate('edit'); renderEdit();
+  }
+  function blankForm() {
+    var d = new Date(); d.setDate(d.getDate() + 1);
+    var ymd = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    return { from_name: '', to_name: '', train_date: ymd, start_time: '06:00', end_time: '12:00', seats: { '二等座': true, '无座': true }, remark: '', interval_min: 5, enabled: true };
+  }
+  function renderEdit() {
+    var f = editForm;
+    var seatHtml = M.SEAT_LABELS.map(function (name) {
+      var on = f.seats && f.seats[name];
+      return '<span class="seat-opt ' + (on ? 'checked' : '') + '" data-seat="' + esc(name) + '">' + esc(name) + '</span>';
+    }).join('');
+    var html = '<div class="card">'
+      + '<div class="field"><label class="label">出发站</label><input class="input" id="f-from" value="' + esc(f.from_name) + '" placeholder="输入站名，如 深圳北" /></div>'
+      + '<div class="field"><label class="label">到达站</label><input class="input" id="f-to" value="' + esc(f.to_name) + '" placeholder="输入站名，如 龙川西" /></div>'
+      + '<div class="field"><label class="label">出发日期</label><input class="input" type="date" id="f-date" value="' + esc(f.train_date) + '" /></div>'
+      + '<div class="field"><label class="label">出发时段</label><div class="time-row"><input class="input" type="time" id="f-st" value="' + esc(f.start_time) + '" /><span class="muted">至</span><input class="input" type="time" id="f-et" value="' + esc(f.end_time) + '" /></div><div class="muted hint">支持跨午夜，如 21:00 至 03:00</div></div>'
+      + '</div>'
+      + '<div class="card"><label class="label">关注的席别</label><div class="seats-grid">' + seatHtml + '</div></div>'
+      + '<div class="card">'
+      + '<div class="field"><label class="label">备注（可选）</label><input class="input" id="f-remark" value="' + esc(f.remark) + '" placeholder="如：给爸爸的票" /></div>'
+      + '<div class="field"><label class="label">查询间隔（分钟）</label><input class="input" type="number" id="f-interval" value="' + (f.interval_min || 5) + '" /><div class="muted hint">最小 1 分钟，太频繁可能被 12306 限流</div></div>'
+      + '<div class="row between field"><label class="label">启用监控</label><label class="switch"><input type="checkbox" id="f-enabled" ' + (f.enabled ? 'checked' : '') + ' /><span class="track"></span></label></div>'
+      + '</div>'
+      + '<button class="btn-primary" data-act="save">保存</button>'
+      + (state.editId ? '<button class="btn-ghost" data-act="del" style="margin-top:.16rem;color:var(--danger);border-color:var(--danger)">删除该监控</button>' : '');
+    $('page-edit').innerHTML = html;
+  }
+  function collectForm() {
+    var f = editForm;
+    f.from_name = $('f-from').value.trim();
+    f.to_name = $('f-to').value.trim();
+    f.train_date = $('f-date').value;
+    f.start_time = $('f-st').value;
+    f.end_time = $('f-et').value;
+    f.remark = $('f-remark').value.trim();
+    f.interval_min = Math.max(1, parseInt($('f-interval').value || '5', 10));
+    f.enabled = $('f-enabled').checked;
+    return f;
+  }
+  function saveForm() {
+    var f = collectForm();
+    if (!f.from_name || !f.to_name) { toast('请填写出发站和到达站'); return; }
+    if (state.editId) {
+      api('PUT', '/tasks/' + state.editId, f, function () {
+        var idx = state.tasks.findIndex(function (x) { return String(x.id) === String(state.editId); });
+        if (idx >= 0) state.tasks[idx] = Object.assign({}, state.tasks[idx], f);
+        toast('已保存'); back();
+      });
+    } else {
+      api('POST', '/tasks', f, function (r) {
+        f.id = (r && r.id) || (Date.now() % 100000);
+        state.tasks.unshift(f);
+        toast('已添加监控'); back();
+      });
+    }
+  }
+
+  // ============================================================
+  //  通知设置页 settings（适配 APK：本地通知 + 保活）
+  // ============================================================
+  function renderSettings() {
+    var monitoring = !!native('isMonitoring', [], false);
+    var canFullscreen = native('canUseFullScreenIntent', [], true) !== false;
+    var html = '<div class="card">'
+      + '<div class="section-title">本地通知（推荐）</div>'
+      + '<div class="muted desc">本 App 直接通过系统通知栏提醒，无需微信订阅、无需服务器。发现有票时会像来电一样全屏弹窗，锁屏也能醒目提醒。</div>'
+      + '<div class="notif-state ' + (monitoring ? '' : 'off') + '">' + (monitoring ? '● 后台监控运行中' : '○ 后台监控未启动') + '</div>'
+      + '<div class="muted hint">在「监控」页开启任意任务的开关，即会自动拉起后台服务。</div>'
+      + '</div>'
+      + '<div class="card">'
+      + '<div class="section-title">锁屏弹窗提醒</div>'
+      + '<div class="notif-state ' + (canFullscreen ? '' : 'off') + '">' + (canFullscreen ? '● 锁屏弹窗已就绪' : '○ 全屏通知权限未开启（锁屏不会弹窗）') + '</div>'
+      + '<div class="muted desc">锁屏弹窗需要系统授予「全屏通知」权限。Android 14 及以上默认只允许通话/闹钟类应用，请点下方按钮手动开启；未开启时锁屏后只会静默进通知栏，不会弹窗。</div>'
+      + '<button class="btn-ghost" data-act="notifsettings" style="margin-top:.1rem">' + (canFullscreen ? '检查 / 管理锁屏弹窗权限' : '去开启锁屏弹窗权限') + '</button>'
+      + '</div>'
+      + '<div class="card">'
+      + '<div class="section-title">后台保活</div>'
+      + '<div class="muted desc">为保证锁屏后仍能定时查票，请允许：① 通知权限 ② 电池优化白名单 ③ 自启动（不同品牌手机设置位置略有差异）。</div>'
+      + '<button class="btn-ghost" data-act="perm" style="margin-top:.1rem">打开权限 / 白名单设置</button>'
+      + '</div>'
+      + '<div class="card">'
+      + '<div class="section-title">测试通知</div>'
+      + '<div class="muted desc">点按钮后请立即锁屏，7 秒后会全屏弹出提醒（全屏弹窗只在锁屏时触发，亮屏时仅显示通知栏消息）。</div>'
+      + '<button class="btn-ghost" data-act="testnotif" style="margin-top:.1rem">发送测试通知（点后锁屏）</button>'
+      + '</div>'
+      + '<div class="card">'
+      + '<div class="section-title">自检诊断</div>'
+      + '<div class="muted desc">点下方按钮查看锁屏弹窗相关的全部系统状态。若弹窗不生效，请把诊断结果截图发我，可一次定位问题。</div>'
+      + '<button class="btn-ghost" data-act="diag" style="margin-top:.1rem">运行自检</button>'
+      + '<div id="diag-result" class="muted desc" style="margin-top:.5rem;white-space:pre-wrap;display:none"></div>'
+      + '</div>';
+    $('page-settings').innerHTML = html;
+  }
+
+  // ============================================================
+  //  我的页 mine
+  // ============================================================
+  function renderMine() {
+    var nick = M.user.nickname;
+    var html = '<div class="card profile"><div class="avatar">票</div><div class="grow">'
+      + '<div class="nickname">' + esc(nick) + '</div><div class="muted">已登录 · 数据保存在本机' + (state.serverUrl ? '与服务器' : '') + '</div></div></div>'
+      + '<div class="card"><div class="section-title">服务器连接</div>'
+      + '<div class="muted desc">留空则使用内置演示数据；填写后端地址（如 http://192.168.1.104:8000/api）后，将改为读取真实任务与余票。</div>'
+      + '<div class="field"><label class="label">服务器地址</label><input class="input" id="m-server" value="' + esc(state.serverUrl) + '" placeholder="http://192.168.1.104:8000/api" /></div>'
+      + '<button class="btn-primary" data-act="saveserver">保存并连接</button>'
+      + '</div>'
+      + '<div class="card"><div class="section-title">使用说明</div>'
+      + '<div class="muted desc">1. 在「监控」页添加线路，选择站名、日期、时段和席别。<br/>2. App 按设定间隔后台查询余票。<br/>3. 发现有票且在时段内，通过通知栏提醒你。<br/>4. 同一车次最多提醒 3 次，避免过度打扰。</div></div>'
+      + '<div class="card"><div class="section-title">常见问题</div>'
+      + '<div class="muted desc">· 收不到提醒？到「通知」页检查权限与白名单设置。<br/>· 车站搜不到？请输入 12306 官方站名，如「深圳北」而非「深圳北站」。<br/>· 查询一直失败？可能是 12306 临时限流，稍后会自动重试。</div></div>'
+      + '<button class="btn-ghost logout" data-act="logout">退出登录</button>'
+      + '<div class="muted footer">余票提醒助手 · 仅供家人朋友自用</div>';
+    $('page-mine').innerHTML = html;
+  }
+
+  // ============================================================
+  //  登录页 login
+  // ============================================================
+  function renderLogin() {
+    $('page-login').innerHTML = '<div class="login-page"><div class="brand">'
+      + '<div class="logo">余</div><div class="app-name">余票提醒助手</div>'
+      + '<div class="slogan">登录后可保存你的监控任务，随时查看余票</div></div>'
+      + '<div class="form-card"><div class="card-title">账号登录</div>'
+      + '<div class="field-row"><span class="field-label">账号</span><input class="field-input" id="l-user" value="admin" placeholder="请输入账号" /></div>'
+      + '<div class="field-row"><span class="field-label">密码</span><input class="field-input" type="password" id="l-pass" value="87654321" placeholder="请输入密码" /></div>'
+      + '<button class="btn-primary login-btn" data-act="dologin">登 录</button></div>'
+      + '<div class="privacy">仅用于区分你的数据，不会获取你的隐私信息</div></div>';
+  }
+  function doLogin() {
+    var u = ($('l-user') || {}).value || 'admin';
+    var p = ($('l-pass') || {}).value || '';
+    if (state.serverUrl) {
+      api('POST', '/auth/password-login', { username: u, password: p }, function (r) {
+        if (r && r.token) { native('setToken', [r.token], null); state.loggedIn = true; toast('登录成功'); switchTab('index'); }
+        else toast('登录失败：' + ((r && r.error) || '账号或密码错误'));
+      });
+    } else { state.loggedIn = true; toast('已登录（演示模式）'); switchTab('index'); }
+  }
+
+  // ============================================================
+  //  渲染分发
+  // ============================================================
+  function render(page) {
+    switch (page) {
+      case 'index': renderIndex(); break;
+      case 'detail': renderDetail(); break;
+      case 'edit': renderEdit(); break;
+      case 'settings': renderSettings(); break;
+      case 'mine': renderMine(); break;
+      case 'login': renderLogin(); break;
+    }
+  }
+  function reloadTasks() {
+    api('GET', '/tasks', null, function (d) {
+      state.tasks = (d && d.tasks) || M.tasks;
+      // 并发拉每个任务的最新结果，供首页卡片显示真实摘要
+      state.tasks.forEach(function (t) {
+        api('GET', '/tasks/' + t.id + '/latest', null, function (r) {
+          state.latestData[t.id] = (r && r.result) || null;
+          renderIndex();
+        });
+      });
+      renderIndex();
+    });
+  }
+
+  // ============================================================
+  //  事件（事件委托）
+  // ============================================================
+  function bindEvents() {
+    $('nav-back').addEventListener('click', back);
+    document.querySelectorAll('.tab').forEach(function (el) {
+      el.addEventListener('click', function () { switchTab(el.getAttribute('data-tab')); });
+    });
+
+    document.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-act]');
+      if (!el) return;
+      var act = el.getAttribute('data-act');
+      var id = el.getAttribute('data-id');
+
+      if (act === 'detail') { openDetail(el.getAttribute('data-id')); }
+      else if (act === 'edit') { openEdit(id); }
+      else if (act === 'query') {
+        api('POST', '/tasks/' + id + '/query-once', null, function () { toast('查询完成'); reloadTasks(); });
+      }
+      else if (act === 'refresh') { toast('正在查询 12306…'); api('POST', '/tasks/' + state.detailId + '/query-once', null, function () { toast('查询完成'); openDetail(state.detailId); }); }
+      else if (act === 'del') {
+        var delId = id || state.editId;
+        api('DELETE', '/tasks/' + delId, null, function () {
+          state.tasks = state.tasks.filter(function (x) { return String(x.id) !== String(delId); });
+          toast('已删除');
+          if (state.page === 'edit') back(); else reloadTasks();
+        });
+      }
+      else if (act === 'save') { saveForm(); }
+      else if (act === 'testnotif') { native('sendTestNotification', [], null); toast('请立即锁屏，7 秒后全屏弹出'); }
+      else if (act === 'diag') {
+        var d = native('getDiagnostics', [], '诊断不可用（非 App 环境）');
+        var box = $('diag-result');
+        if (box) { box.textContent = d; box.style.display = 'block'; }
+      }
+      else if (act === 'notifsettings') { native('openNotificationSettings', [], null); toast('已打开通知设置'); }
+      else if (act === 'perm') { native('requestPermissions', [], null); toast('已尝试打开权限设置'); }
+      else if (act === 'saveserver') {
+        var url = ($('m-server') || {}).value || '';
+        state.serverUrl = url.trim().replace(/\/$/, '');
+        native('setServerUrl', [state.serverUrl], null);
+        toast(state.serverUrl ? '已保存服务器地址，正在连接…' : '已切换为演示数据');
+        if (state.serverUrl) reloadTasks(); else { state.tasks = M.tasks; renderMine(); }
+      }
+      else if (act === 'logout') { state.loggedIn = false; navigate('login'); renderLogin(); }
+      else if (act === 'dologin') { doLogin(); }
+    });
+
+    // 席别多选
+    document.addEventListener('click', function (e) {
+      var s = e.target.closest('[data-seat]');
+      if (!s || !editForm) return;
+      var name = s.getAttribute('data-seat');
+      editForm.seats[name] = !editForm.seats[name];
+      s.classList.toggle('checked', !!editForm.seats[name]);
+    });
+
+    // 开关切换（任务卡片 / 编辑页）
+    document.addEventListener('change', function (e) {
+      if (e.target.id === 'f-enabled') return;
+      if (e.target.type === 'checkbox') {
+        var card = e.target.closest('.task');
+        if (!card) return;
+        var id = card.querySelector('[data-id]').getAttribute('data-id');
+        var on = e.target.checked;
+        api('POST', '/tasks/' + id + '/toggle', { enabled: on }, function () {
+          var t = state.tasks.filter(function (x) { return String(x.id) === String(id); })[0];
+          if (t) t.enabled = on;
+          renderIndex();
+          toast(on ? '监控已开启' : '监控已暂停');
+          if (on) native('startMonitor', [], null);
+        });
+      }
+    });
+  }
+
+  function openDetail(id) {
+    state.detailId = id;
+    navigate('detail'); renderDetail();
+  }
+
+  // ============================================================
+  //  启动
+  // ============================================================
+  function init() {
+    setRem();
+    window.addEventListener('resize', setRem);
+    bindEvents();
+    state.serverUrl = native('getServerUrl', [], '') || '';
+    reloadTasks();
+    navigate('index');
+    updateTabHighlight();
+  }
+
+  // 暴露给原生的接口
+  window.App = {
+    onBack: function () { var before = state.page; back(); return state.page !== before || before === 'index' ? 'true' : 'false'; },
+    refresh: reloadTasks,
+    switchTab: switchTab
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

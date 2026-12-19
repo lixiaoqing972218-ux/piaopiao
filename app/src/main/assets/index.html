@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>余票提醒助手</title>
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部导航栏：复刻小程序 navigationBar（蓝底白字） -->
+    <header id="navbar">
+      <span id="nav-back" class="nav-back">‹</span>
+      <span id="nav-title" class="nav-title">余票提醒助手</span>
+      <span id="nav-right" class="nav-right"></span>
+    </header>
+
+    <!-- 页面容器 -->
+    <main id="pages">
+      <section id="page-login" class="page"></section>
+      <section id="page-index" class="page active"></section>
+      <section id="page-detail" class="page"></section>
+      <section id="page-edit" class="page"></section>
+      <section id="page-settings" class="page"></section>
+      <section id="page-mine" class="page"></section>
+    </main>
+
+    <!-- 底部 TabBar：复刻小程序 tabBar -->
+    <nav id="tabbar">
+      <div class="tab" data-tab="index">
+        <span class="tab-ico">◉</span><span class="tab-txt">监控</span>
+      </div>
+      <div class="tab" data-tab="settings">
+        <span class="tab-ico">♢</span><span class="tab-txt">通知</span>
+      </div>
+      <div class="tab" data-tab="mine">
+        <span class="tab-ico">◐</span><span class="tab-txt">我的</span>
+      </div>
+    </nav>
+
+    <!--  Toast  -->
+    <div id="toast" class="toast"></div>
+    <div id="loading" class="loading-mask"><div class="loading-box">加载中…</div></div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

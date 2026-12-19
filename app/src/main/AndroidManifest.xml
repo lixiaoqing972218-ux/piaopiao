@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 网络：真实查票时需要访问 12306；Demo 模拟阶段用不到但先声明 -->
+    <!-- 网络：访问后端 API 与 12306 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 前台服务：保活的核心 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <!-- Android 14 起前台服务必须声明具体类型，这里用 dataSync 最贴合"数据同步/查票"场景 -->
+    <!-- Android 14 起前台服务必须声明具体类型 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 13 起发通知必须动态申请 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 全屏通知：锁屏时有票提醒像来电一样弹窗（Android 14+ 需用户在系统设置里开启） -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- 开机自启：断电重启后恢复监控 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 唤醒锁：锁屏后仍让 CPU 处理定时任务 -->
@@ -20,16 +22,26 @@
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 锁屏全屏提醒：由通知的 FullScreenIntent 唤醒，覆盖锁屏显示 -->
+        <activity
+            android:name=".AlertActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:screenOrientation="portrait" />
 
         <!-- 前台服务：后台定时查票 + 本地通知的载体 -->
         <service

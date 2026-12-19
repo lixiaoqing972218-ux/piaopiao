@@ -23,17 +23,18 @@ public class MonitorService extends Service {
 
     public static final int FOREGROUND_ID = 1001;
     private static final String TAG = "MonitorService";
-    private static final long INTERVAL_SECONDS = 15;   // Demo 每 15 秒查一次，方便观察
+    private static final long INTERVAL_SECONDS = 30;   // 每 30 秒读一次结果（真实模式读后端缓存，演示模式看效果）
 
     private ScheduledExecutorService scheduler;
     private PowerManager.WakeLock wakeLock;
-    private TicketChecker checker = new TicketChecker();
+    private TicketChecker checker;
     private int checkCount = 0;
 
     @Override
     public void onCreate() {
         super.onCreate();
         NotificationHelper.createChannels(this);
+        checker = new TicketChecker(this);
     }
 
     @Override
