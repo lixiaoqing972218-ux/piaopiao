@@ -35,6 +35,8 @@ public class JsBridge {
     private static final String KEY_SERVER = "server_url";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_DEMO_ALERT = "demo_alert";
+    private static final String KEY_DEMO_TASKS = "demo_tasks_json";   // 前端同步过来的监控任务，供后台模拟通知使用
+
 
     private final Activity activity;
     private final WebView webView;
@@ -220,6 +222,22 @@ public class JsBridge {
     }
 
     /**
+     * 前端把当前监控任务列表同步给原生，后台 TicketChecker 据此生成"贴合用户设定"的模拟提醒，
+     * 而不是弹写死的随机车次。JSON 数组字符串。
+     */
+    @JavascriptInterface
+    public void syncTasks(String json) {
+        sp().edit().putString(KEY_DEMO_TASKS, json == null ? "[]" : json).apply();
+    }
+
+    /** 供后台读取同步过来的任务列表 */
+    public static String getSyncedTasks(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_DEMO_TASKS, "[]");
+    }
+
+
+    /**
      * 逐项权限状态：通知权限 / 全屏通知权限 / 电池白名单。
      * 返回 JSON，前端据此"按项提示，设置好之后不再提示"。
      */
@@ -283,7 +301,13 @@ public class JsBridge {
 
             // 2) 全屏通知权限
             boolean fsi = canUseFullScreenIntent();
-            sb.append("② 全屏通知权限：").append(fsi ? "✅ 已授予" : "❌ 未授予（锁屏不会弹窗）").append("\n");
+            sb.append("② 全屏通知权限：").append(fsi ? "✅ 已授予" : "❌ 未授予（锁屏不会全屏弹窗）").append("\n");
+            if (!fsi) {
+                sb.append("   ↳ 小米/红米手动开法：手机设置 → 应用设置 → 应用管理 → 余票提醒助手 → ")
+                        .append("权限 → 全屏通知/全屏弹出，把它打开。\n");
+                sb.append("   ↳ 若该页面没有此开关，请点通知设置页里的「通知设置」按钮由 App 直达专用页。\n");
+            }
+
 
             // 3) 提醒渠道是否存在 + 重要性
             NotificationManager nm = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -332,36 +356,58 @@ public class JsBridge {
         return sb.toString();
     }
 
-    /** 打开全屏通知授权页：优先直达 Android 14 专用设置页，失败再退回通用通知设置 */
+    /**
+     * 打开全屏通知（全屏 intent / 锁屏弹窗）授权页。
+     * ★ 重要修复：Android 14+ 官方 action 是
+     *   Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT =
+     *   "android.settings.action.MANAGE_APP_USE_FULL_SCREEN_INTENT"
+     *   旧代码误写成 "android.settings.MANAGE_FULL_SCREEN_INTENT_SETTINGS"（不存在），
+     *   在小米/HyperOS 上 startActivity 抛异常 → 回退到普通通知页 → 用户永远找不到全屏开关。
+     * 这里按"官方→常见 ROM 变体→应用通知页→应用详情页"依次尝试，只要有一个能起来就用。
+     */
     @JavascriptInterface
     public void openNotificationSettings() {
         activity.runOnUiThread(() -> {
-            // Android 14+：直达"全屏通知"专用开关（普通通知设置页里往往找不到这个开关）
+            // 1) Android 14+ 全屏 intent 专用开关（正确 action）
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                try {
-                    // Settings.ACTION_MANAGE_FULL_SCREEN_INTENT 不是公开常量（compileSdk 34 无此符号），
-                    // 直接用官方 action 字符串，避免 cannot find symbol 编译错误。
-                    Intent i = new Intent("android.settings.MANAGE_FULL_SCREEN_INTENT_SETTINGS");
-                    i.setData(Uri.parse("package:" + activity.getPackageName()));
-                    activity.startActivity(i);
-                    return;
-                } catch (Exception ignored) {
+                String[] fsActions = {
+                        "android.settings.action.MANAGE_APP_USE_FULL_SCREEN_INTENT", // 官方正确值
+                        "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT",        // 部分 ROM 变体
+                        "android.settings.MANAGE_FULL_SCREEN_INTENT_SETTINGS"        // 旧值兜底
+                };
+                for (String action : fsActions) {
+                    try {
+                        Intent i = new Intent(action);
+                        i.setData(Uri.parse("package:" + activity.getPackageName()));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        if (i.resolveActivity(activity.getPackageManager()) != null) {
+                            activity.startActivity(i);
+                            return;
+                        }
+                    } catch (Exception ignored) {
+                    }
                 }
             }
+            // 2) 退而求其次：应用通知设置页（用户可在这里找"锁屏通知/悬浮通知"）
             try {
                 Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                 i.putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName());
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 activity.startActivity(i);
-            } catch (Exception e) {
-                try {
-                    Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                    i.setData(Uri.parse("package:" + activity.getPackageName()));
-                    activity.startActivity(i);
-                } catch (Exception ignored) {
-                }
+                return;
+            } catch (Exception ignored) {
+            }
+            // 3) 再兜底：应用详情页
+            try {
+                Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i.setData(Uri.parse("package:" + activity.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(i);
+            } catch (Exception ignored) {
             }
         });
     }
+
 
     /** 一次性引导：通知权限 + 电池优化白名单 + 自启动设置页 */
     @JavascriptInterface

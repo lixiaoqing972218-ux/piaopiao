@@ -96,7 +96,10 @@
   function saveLocalTasks(list) {
     demoStore = list;
     try { localStorage.setItem(LS_KEY, JSON.stringify(list)); } catch (e) {}
+    // 同步给原生：后台模拟通知据此生成"贴合用户设定"的提醒，不再弹写死的随机车次
+    native('syncTasks', [JSON.stringify(list)], null);
   }
+
   function findTaskLocal(id) {
     var list = loadLocalTasks();
     for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
@@ -538,8 +541,9 @@
     } else {
       html += '<div class="muted hint">还有 ' + pending + ' 项未完成，逐项点开设置即可：</div>'
         + itemRow(perm.notification, '① 通知权限', '允许发送通知，否则任何提醒都收不到。', 'notifsettings', '去开启')
-        + itemRow(perm.fullscreen, '② 全屏通知权限', 'Android 14+ 需手动允许，锁屏才能像来电一样弹窗。', 'notifsettings', '去开启')
+        + itemRow(perm.fullscreen, '② 全屏通知权限', '锁屏弹窗的关键。点击后会打开专用授权页；若里面没有开关，请到手机设置→应用设置→应用管理→余票提醒助手→权限→全屏通知，手动打开。', 'fullscreensettings', '去开启')
         + itemRow(perm.battery, '③ 电池优化白名单', '加入白名单，避免锁屏久了后台被冻结。', 'perm', '去设置');
+
     }
     html += '</div>'
       + '<div class="card">'
@@ -684,7 +688,12 @@
         if (box) { box.textContent = d; box.style.display = 'block'; }
       }
       else if (act === 'notifsettings') { native('openNotificationSettings', [], null); toast('已打开通知设置'); }
+      else if (act === 'fullscreensettings') {
+        native('openNotificationSettings', [], null);
+        toast('请在这里找「全屏通知/全屏弹出」并打开；没有则去 应用管理→权限→全屏通知');
+      }
       else if (act === 'perm') { native('requestPermissions', [], null); toast('已尝试打开权限设置'); }
+
       else if (act === 'saveserver') {
         var url = ($('m-server') || {}).value || '';
         state.serverUrl = url.trim().replace(/\/$/, '');
@@ -725,8 +734,11 @@
           renderIndex();
           toast(on ? '监控已开启' : '监控已暂停');
           if (on) {
+            // 启动服务前先把当前任务同步给原生，确保后台模拟提醒用的是最新任务
+            native('syncTasks', [JSON.stringify(loadLocalTasks())], null);
             native('startMonitor', [], null);
           } else {
+
             // 所有任务都关闭时停掉后台服务，杜绝演示模式仍每 30 秒弹窗
             var anyOn = state.tasks.some(function (x) { return x.enabled; });
             if (!anyOn) native('stopMonitor', [], null);
@@ -750,7 +762,10 @@
     bindEvents();
     state.serverUrl = native('getServerUrl', [], '') || '';
     reloadTasks();
+    // 启动时同步一次已有任务，避免用户上一轮设定的任务在后台读到空列表
+    native('syncTasks', [JSON.stringify(loadLocalTasks())], null);
     navigate('index');
+
     updateTabHighlight();
   }
 

@@ -133,27 +133,79 @@ public class TicketChecker {
         return new Result(newTicket > 0, summary);
     }
 
-    /** 演示模式：保留原有随机逻辑，保证 Demo 链路可用 */
+    /**
+     * 本机模拟模式：读取前端同步过来的监控任务，基于用户真正设定的线路/席别/时段生成提醒，
+     * 不再弹写死的随机车次（G101 北京南→上海虹桥 之类与用户任务无关的内容）。
+     * 注意：不配服务器时 APK 无法直连 12306（风控+机房 IP 会被封），此处只能用模拟数据演示
+     * 保活/通知链路；要查真实余票请在「我的」页配置后端服务器地址。
+     */
     private Result checkDemo() {
         round++;
-        String[] trains = {"G101", "G102", "D301", "K105", "G6666"};
-        String[] routes = {"北京南→上海虹桥", "深圳北→广州南", "杭州东→南京南"};
-        String train = trains[random.nextInt(trains.length)];
-        String route = routes[random.nextInt(routes.length)];
-        boolean hasTicket = random.nextInt(4) == 0;
-        // 演示弹窗开关：关闭时即使随机命中"有票"也不弹窗，避免频繁打扰。
         boolean demoAlert = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean("demo_alert", false);
+
+        // 读取前端同步过来的任务列表
+        JSONArray tasks = new JSONArray();
+        try {
+            String json = JsBridge.getSyncedTasks(ctx);
+            if (json != null && !json.trim().isEmpty()) tasks = new JSONArray(json);
+        } catch (Exception ignored) {
+        }
+
+        // 只保留启用的任务
+        JSONArray enabled = new JSONArray();
+        for (int i = 0; i < tasks.length(); i++) {
+            try {
+                JSONObject t = tasks.getJSONObject(i);
+                if (t.optBoolean("enabled", true)) enabled.put(t);
+            } catch (Exception ignored) {
+            }
+        }
+        if (enabled.length() == 0) {
+            return new Result(false, "[" + now() + "] 本机模拟：尚无启用的监控任务，请先在「监控」页添加并开启任务");
+        }
+
+        // 轮转选中一个任务，车次/席别都贴合该任务
+        JSONObject task = enabled.getJSONObject((round - 1) % enabled.length());
+        String from = task.optString("from_name", "深圳北");
+        String to = task.optString("to_name", "广州南");
+        String date = task.optString("train_date", "");
+        String start = task.optString("start_time", "");
+        String seat = pickSeat(task.optJSONObject("seats"));
+
+        // 用任务字段生成相对稳定的车次号，避免每次都变
+        int seed = (from + to + task.optString("id", "")).hashCode() & 0x7fffffff;
+
+        String[] prefixes = {"G", "D", "C", "K"};
+        String code = prefixes[seed % prefixes.length] + String.valueOf(100 + (seed % 8900));
+        String depTime = start.length() >= 5 ? start : "07:00";
+
+        boolean hasTicket = (seed + round) % 3 == 0;
         boolean shouldAlert = hasTicket && demoAlert;
         String summary;
         if (hasTicket) {
-            summary = "[演示 " + now() + "] " + train + " " + route + " 发现二等座 3 张 ✅"
-                    + (demoAlert ? "" : "（模拟弹窗已关闭，仅记录）");
+            summary = "[本机模拟 " + now() + "] " + code + " " + from + "→" + to
+                    + " " + date + " " + depTime + "发 · " + seat + " 有票 ✅"
+                    + (demoAlert ? "" : "（模拟弹窗已关，仅记录）");
         } else {
-            summary = "[演示 " + now() + "] 第" + round + "次查询：" + train + " " + route + " 无票";
+            summary = "[本机模拟 " + now() + "] 第" + round + "次查 " + from + "→" + to
+                    + " " + code + " " + seat + " 无票";
         }
         return new Result(shouldAlert, summary);
     }
+
+    /** 取用户勾选的第一个席别名 */
+    private String pickSeat(JSONObject seats) {
+        if (seats != null) {
+            Iterator<String> keys = seats.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                if (seats.optBoolean(k, false)) return k;
+            }
+        }
+        return "二等座";
+    }
+
 
     /** 出发时间是否落在设定时段内，支持跨午夜（如 21:00-03:00） */
     private boolean inWindow(String dep, String start, String end) {
