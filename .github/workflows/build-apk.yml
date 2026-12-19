@@ -30,9 +30,26 @@ jobs:
           gradle-version: '8.6'
           cache-disabled: true
 
-      # 4. 编译 Debug APK
+      # 4. 编译 Debug APK（把完整日志暴露到 annotation + step summary，便于远程排错）
       - name: 编译 APK
-        run: gradle assembleDebug --stacktrace --no-daemon
+        shell: bash
+        run: |
+          set +e
+          gradle assembleDebug --stacktrace --no-daemon > build.log 2>&1
+          code=$?
+          echo "BUILD_EXIT=$code"
+          tail -60 build.log
+          if [ "$code" != "0" ]; then
+            detail=$(grep -iE "error:|FAILURE|What went wrong|BUILD FAILED|cannot find|unexpected" build.log | head -25 | tr '\n' '|')
+            echo "::error::COMPILE_ERROR_DETAIL=$detail"
+            {
+              echo "### 编译失败日志（末尾150行）"
+              echo '```'
+              tail -150 build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       # 5. 上传 APK 作为可下载产物（保留 90 天）
       - name: 上传 APK
